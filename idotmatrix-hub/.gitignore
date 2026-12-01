@@ -1,0 +1,5 @@
+# Your real config holds passwords/tokens - never commit it.
+config.toml
+preview/
+__pycache__/
+.venv/
