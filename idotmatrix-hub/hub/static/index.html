@@ -48,6 +48,7 @@
         <h3>On your frame now</h3>
         <div class="led"><img id="frame" alt="frame preview"></div>
         <div class="screen-name" id="screen-name">-</div>
+        <div class="help" id="frame-mode"></div>
         <label class="f"><span>Brightness</span><input type="range" min="5" max="100" data-path="device.brightness" data-num></label>
         <div class="controls">
           <button class="btn" data-action="test_alert">Test alert</button>
@@ -114,6 +115,28 @@
 
   <!-- ===================== SCREENS ===================== -->
   <section class="tab" id="tab-screens">
+    <div class="card" id="care-card" style="margin-bottom:16px">
+      <h3>Frame care</h3>
+      <p class="help">LED panels last longest when they're dimmer, cooler and switched off when nobody is looking.
+        The frame may also store each new image in its memory, so Pixel Hub only sends a new image when it has to.</p>
+      <div class="grid2">
+        <div id="care-form"></div>
+        <div>
+          <div class="care-stats">
+            <div><span class="num" id="cs-hour">-</span><small>frame updates<br>last hour</small></div>
+            <div><span class="num" id="cs-day">-</span><small>frame updates<br>last 24 h</small></div>
+            <div><span class="num" id="cs-bright">-</span><small>brightness<br>now</small></div>
+          </div>
+          <p class="help" id="cs-mode" style="margin-top:10px"></p>
+          <ul class="help tips">
+            <li><b>Gentle</b> updates are plenty for clock, weather, PC and music. Alarms, new mail and messages are always instant.</li>
+            <li>Turning on the frame's <b>built-in clock</b> (Clock → Customize) means no images are sent while the clock shows.</li>
+            <li><b>Away → off</b> saves the most: the screen sleeps when you leave and wakes for new messages.</li>
+            <li>All screens use black backgrounds, so most LEDs are off most of the time.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
     <div class="grid2" style="margin-bottom:16px">
       <div class="card">
         <h3>What wins the screen</h3>
@@ -231,7 +254,20 @@
   <!-- ===================== SETTINGS ===================== -->
   <section class="tab" id="tab-settings">
     <div class="grid2">
-      <div class="card" id="system-form"><h3>This computer</h3></div>
+      <div class="stack">
+        <div class="card" id="system-form"><h3>This computer</h3></div>
+        <div class="card">
+          <h3>Performance</h3>
+          <p class="help">Pixel Hub is built to stay out of the way of your renders and games: it runs at low priority,
+            reads the GPU without launching programs, and shares one light process scan for everything.</p>
+          <div id="perf-form"></div>
+          <div class="care-stats" style="margin-top:12px">
+            <div><span class="num" id="su-cpu">-</span><small>Pixel Hub CPU</small></div>
+            <div><span class="num" id="su-ram">-</span><small>Pixel Hub RAM</small></div>
+            <div><span class="num" id="su-prio">-</span><small>priority</small></div>
+          </div>
+        </div>
+      </div>
       <div class="card">
         <h3>About your warranty</h3>
         <p>Pixel Hub talks to the frame with the same Bluetooth commands as the official iDotMatrix app. Nothing is

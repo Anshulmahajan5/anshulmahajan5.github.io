@@ -90,12 +90,14 @@ def icon_size(name: str) -> tuple[int, int]:
     return len(rows[0]), len(rows)
 
 
-def draw_icon(d: ImageDraw.ImageDraw, xy, name: str, color=None) -> None:
+def draw_icon(d: ImageDraw.ImageDraw, xy, name: str, color=None, scale: int = 1) -> None:
     x0, y0 = xy
     for y, row in enumerate(ICONS[name]):
         for x, c in enumerate(row):
             if c != ".":
-                d.point((x0 + x, y0 + y), fill=color if c == "#" else PALETTE.get(c, color or WHITE))
+                fill = color if c == "#" else PALETTE.get(c, color or WHITE)
+                px, py = x0 + x * scale, y0 + y * scale
+                d.rectangle((px, py, px + scale - 1, py + scale - 1), fill=fill)
 
 
 def weather_icon_for(code: int | None, is_day: bool = True) -> str:
@@ -130,11 +132,16 @@ def _dim(color, f: float):
     return tuple(int(c * f) for c in color)
 
 
+# Border brightness (0-1). The border pixels are lit on every screen, so they're
+# dimmed by default to spread LED wear more evenly. Set by the screen director.
+STYLE = {"border": 0.6}
+
+
 def card(color, glow: bool = False) -> tuple[Image.Image, ImageDraw.ImageDraw]:
     """Black canvas with a rounded 1-px border in `color`."""
     img = Image.new("RGB", (SIZE, SIZE), BLACK)
     d = ImageDraw.Draw(img)
-    d.rectangle((0, 0, SIZE - 1, SIZE - 1), outline=color)
+    d.rectangle((0, 0, SIZE - 1, SIZE - 1), outline=_dim(color, STYLE["border"]))
     for x, y in ((0, 0), (SIZE - 1, 0), (0, SIZE - 1), (SIZE - 1, SIZE - 1)):
         d.point((x, y), fill=BLACK)
     if glow:
@@ -255,7 +262,8 @@ def human_rate(bps: float) -> str:
 # --------------------------------------------------------------------------
 # Cards
 # --------------------------------------------------------------------------
-def card_clock(now, weather, pc, color, hour24=True, online=True):
+def card_clock(now, weather, pc, color, hour24=True, online=True, opts=None):
+    o = opts or {}
     img, d = card(color)
     if online:
         d.rectangle((28, 2, 29, 3), fill=GREEN)
@@ -268,16 +276,28 @@ def card_clock(now, weather, pc, color, hour24=True, online=True):
         total = tw + 2 + text_width(ampm)
         x = draw_big(d, ((SIZE - total) // 2, 6), t, WHITE)
         draw_text(d, (x + 2, 8), ampm, SOFT)
-    centered(d, 15, now.strftime("%a %d").upper(), SOFT)
-    if weather and weather.get("temp") is not None:
+    if o.get("show_date", True):
+        centered(d, 15, now.strftime("%a %d").upper(), SOFT)
+    if o.get("show_weather", True) and weather and weather.get("temp") is not None:
         draw_icon(d, (2, 20), weather_icon_for(weather.get("code"), weather.get("is_day", True)))
         draw_text(d, (14, 22), f"{round(weather['temp'])}°", WHITE)
-    if pc:
+    if o.get("show_cpu", True) and pc:
         level_bars(d, 25, 28, pc.get("cpu", 0) / 100, color, n=3)
     return img
 
 
-def card_weather_pc(weather, pc, color):
+METRICS = {
+    "cpu": ("CPU", lambda p: f"{int(p.get('cpu') or 0)}%", (90, 170, 255)),
+    "ram": ("RAM", lambda p: f"{int(p.get('ram') or 0)}%", (40, 210, 90)),
+    "gpu": ("GPU", lambda p: "-" if p.get("gpu") is None else f"{int(p['gpu'])}%", (170, 90, 255)),
+    "gpu_temp": ("TEMP", lambda p: "-" if p.get("gpu_temp") is None else f"{int(p['gpu_temp'])}°", (255, 120, 60)),
+    "net_down": ("DL", lambda p: human_rate(p.get("net_down", 0)), (200, 200, 210)),
+    "net_up": ("UL", lambda p: human_rate(p.get("net_up", 0)), (200, 200, 210)),
+}
+
+
+def card_weather_pc(weather, pc, color, opts=None):
+    o = opts or {}
     img, d = card(color)
     if weather and weather.get("temp") is not None:
         draw_icon(d, (2, 2), weather_icon_for(weather.get("code"), weather.get("is_day", True)))
@@ -287,24 +307,27 @@ def card_weather_pc(weather, pc, color):
         centered(d, 4, "NO WX", DIM)
     d.line((2, 12, SIZE - 3, 12), fill=_dim(color, 0.6))
     pc = pc or {}
-    rows = [("CPU", f"{int(pc.get('cpu', 0))}%", (90, 170, 255)),
-            ("RAM", f"{int(pc.get('ram', 0))}%", (40, 210, 90)),
-            ("DL", human_rate(pc.get("net_down", 0)), (200, 200, 210))]
-    for i, (label, value, col) in enumerate(rows):
+    keys = [o.get("row1", "cpu"), o.get("row2", "ram"), o.get("row3", "net_down")]
+    for i, key in enumerate(keys):
+        if key not in METRICS:
+            continue
+        label, fmt, col = METRICS[key]
+        value = fmt(pc)
         y = 14 + i * 6
         draw_text(d, (2, y), label, col)
         draw_text(d, (SIZE - 2 - text_width(value), y), value, WHITE)
     return img
 
 
-def card_pc(pc, color):
+def card_pc(pc, color, opts=None):
+    o = opts or {}
     img, d = card(color)
     pc = pc or {}
     draw_icon(d, (2, 2), "laptop", (60, 150, 255))
     d.rectangle((28, 2, 29, 3), fill=GREEN)
     level_bars(d, 13, 7, pc.get("cpu", 0) / 100, (60, 200, 230), n=6)
     rows = [("CPU", pc.get("cpu"), (90, 170, 255)), ("RAM", pc.get("ram"), (40, 210, 90))]
-    if pc.get("gpu") is not None:
+    if o.get("show_gpu", True) and pc.get("gpu") is not None:
         rows.append(("GPU", pc.get("gpu"), (170, 90, 255)))
     for i, (label, val, col) in enumerate(rows):
         y = 10 + i * 6
@@ -313,7 +336,7 @@ def card_pc(pc, color):
         draw_text(d, (14, y), f"{min(v, 99):02d}", WHITE)
         bar(d, y + 1, v / 100, col, x0=22, x1=29, h=3)
     y = 10 + len(rows) * 6
-    if y <= 24:
+    if y <= 24 and o.get("show_net", True):
         down = "↓" + human_rate(pc.get("net_down", 0))
         up = "↑" + human_rate(pc.get("net_up", 0))
         draw_text(d, (2, y), down, SOFT)
@@ -369,34 +392,70 @@ def card_notifications(items: list[dict], now: datetime, color, hour24=True):
     return img
 
 
-def card_music(music: dict, now: datetime, color, hour24=True):
+def card_music(music: dict, now: datetime, color, hour24=True, opts=None):
+    o = opts or {}
     img, d = card(color)
     draw_icon(d, (2, 2), "note", color)
-    # animated equalizer (changes every refresh)
     t = now.timestamp()
+    static = (3, 5, 2, 4, 3)  # still equalizer: no extra frame updates
     for i in range(5):
-        h = 2 + int(3 * (1 + math.sin(t * 3.1 + i * 1.7)) / 2 + (i % 2)) if music.get("playing") else 1
+        if not music.get("playing"):
+            h = 1
+        elif o.get("animate"):
+            h = 2 + int(3 * (1 + math.sin(t * 3.1 + i * 1.7)) / 2 + (i % 2))
+        else:
+            h = static[i]
         d.rectangle((19 + i * 2, 8 - h, 19 + i * 2, 7), fill=(60, 150, 255))
     title = wrap(music.get("title") or "UNKNOWN")
-    artist = wrap(music.get("artist") or "")
-    draw_text(d, (2, 10), page(title, 1)[0], color)
-    draw_text(d, (2, 16), page(artist, 1)[0] if artist != [""] else "", SOFT)
+    artist = wrap(music.get("artist") or "") if o.get("show_artist", True) else [""]
+    if artist == [""]:  # use both lines for the title
+        lines = page(title, 2, 4)
+        for i, line in enumerate(lines):
+            draw_text(d, (2, 10 + i * 6), line, color)
+    else:
+        draw_text(d, (2, 10), page(title, 1, 4)[0], color)
+        draw_text(d, (2, 16), page(artist, 1, 4)[0], SOFT)
     pos, dur = music.get("position") or 0, music.get("duration") or 0
-    if dur:
+    if dur and o.get("show_time", True):
         draw_tight(d, (2, 22), mmss(pos), WHITE)
         right = mmss(dur)
         draw_tight(d, (SIZE - 2 - tight_width(right), 22), right, DIM)
+    if dur and o.get("show_bar", True):
         bar(d, 28, pos / dur, color)
-    else:
+    if not dur:
         draw_text(d, (2, 22), "PLAYING" if music.get("playing") else "PAUSED", SOFT)
     return img
 
 
 def card_message(kind_icon: str, color, sender: str, text: str, now: datetime,
-                 remaining: float, hour24=True, badge: int = 0, age: str | None = None):
-    """Mail / Slack / phone notification: header, sender, 2 paged lines, timer bar."""
+                 remaining: float, hour24=True, badge: int = 0, age: str | None = None,
+                 layout: str = "detail", show_text: bool = True):
+    """Mail / Slack / phone notification.
+
+    layout "detail": header, sender, 2 paged lines of text, timer bar
+           "count":  big icon + big unread number
+           "sender": who it's from, nothing about the content
+    """
+    if layout == "count":
+        img, d = card(color)
+        w, h = icon_size(kind_icon)
+        draw_icon(d, ((SIZE - w * 2) // 2, 3), kind_icon, color, scale=2)
+        n = str(max(1, badge)) if badge < 100 else "99"
+        total = big_width(n) + 2 + text_width("NEW")
+        x = draw_big(d, ((SIZE - total) // 2, 19), n, WHITE)
+        draw_text(d, (x + 2, 21), "NEW", SOFT)
+        bar(d, 28, remaining, color)
+        return img
     img, d = card(color)
     header(d, kind_icon, color, now, hour24, badge=badge)
+    if layout == "sender":
+        draw_text(d, (2, 10), "FROM", DIM)
+        for i, line in enumerate(wrap(sender)[:2]):
+            draw_text(d, (2, 16 + i * 6), line, color)
+        bar(d, 28, remaining, color)
+        return img
+    if not show_text:
+        text = "NEW MESSAGE"
     s = sanitize(sender).upper()
     if age:
         s = s[: LINE_CHARS - len(age) - 1]
@@ -408,26 +467,47 @@ def card_message(kind_icon: str, color, sender: str, text: str, now: datetime,
     return img
 
 
-def card_meeting(meeting: dict, now: datetime, color, hour24=True, window_min: int = 15):
+def card_meeting(meeting: dict, now: datetime, color, hour24=True, window_min: int = 15, opts=None):
+    o = opts or {}
     img, d = card(color)
     header(d, "calendar", color, now, hour24)
     secs = meeting["start"].timestamp() - now.timestamp()
-    lines = wrap(meeting.get("title") or "MEETING")
-    draw_text(d, (2, 11), page(lines, 1, 3)[0], color)
-    if secs > 0:
-        cd = mmss(secs) if secs < 3600 else mmss(secs)
+    if o.get("show_title", True):
+        lines = wrap(meeting.get("title") or "MEETING")
+        draw_text(d, (2, 11), page(lines, 1, 4)[0], color)
+    else:
+        draw_text(d, (2, 11), "MEETING", color)
+    if secs > 0 and o.get("style", "minutes") == "mmss":
+        cd = mmss(secs)
         draw_big(d, ((SIZE - big_width(cd)) // 2, 18), cd, GREEN if secs > 120 else (255, 200, 0))
         bar(d, 27, 1 - secs / (window_min * 60), color)
+    elif secs >= 60:
+        mins = math.ceil(secs / 60)  # changes once a minute -> one frame update per minute
+        big = f"{mins // 60}:{mins % 60:02d}" if mins >= 60 else str(mins)
+        unit = "H" if mins >= 60 else "MIN"
+        total = big_width(big) + 2 + text_width(unit)
+        x = draw_big(d, ((SIZE - total) // 2, 18), big, GREEN if mins > 2 else (255, 200, 0))
+        draw_text(d, (x + 2, 20), unit, SOFT)
+        bar(d, 27, 1 - mins / max(1, window_min), color)
+    elif secs > 0:
+        draw_text(d, ((SIZE - text_width("NOW", 2)) // 2, 17), "NOW", (255, 200, 0), scale=2)
     else:
         centered(d, 18, "NOW", (255, 200, 0))
         centered(d, 24, "JOIN!", WHITE)
     return img
 
 
-def card_render(render: dict, now: datetime, color):
+def card_render(render: dict, now: datetime, color, opts=None):
+    o = opts or {}
     img, d = card(color)
     draw_icon(d, (2, 2), "clapper", color)
-    name = sanitize(render.get("name") or "RENDER").upper()[:4]
+    jobs = int(render.get("jobs") or 1)
+    if jobs > 1:
+        name = f"{jobs}JOB"[:4] if jobs < 10 else "9+JB"
+    elif o.get("show_name", True):
+        name = sanitize(render.get("name") or "RENDER").upper()[:4]
+    else:
+        name = ""
     draw_text(d, (SIZE - 2 - text_width(name), 3), name, color)
     prog = render.get("progress")
     cx, cy = 15.5, 17.5
@@ -443,13 +523,22 @@ def card_render(render: dict, now: datetime, color):
     label = f"{int(prog * 100)}%" if prog is not None else "..."
     draw_text(d, (16 - text_width(label) // 2, 16), label, WHITE)
     eta = render.get("eta")
-    bottom = mmss(eta) if eta else mmss(now.timestamp() - render.get("started", now.timestamp()))
-    draw_tight(d, ((SIZE - tight_width(bottom)) // 2, 26), bottom, SOFT if eta else DIM)
+    elapsed = now.timestamp() - (render.get("started") or now.timestamp())
+    mode = o.get("bottom", "eta")
+    if mode == "frames" and render.get("frames"):
+        frame = int(render.get("frame") or 0)
+        bottom, col = f"{frame}/{int(render['frames'])}", SOFT
+    elif mode == "eta" and eta:
+        bottom, col = mmss(eta), SOFT
+    else:
+        bottom, col = mmss(elapsed), DIM
+    draw_tight(d, ((SIZE - tight_width(bottom)) // 2, 26), bottom, col)
     return img
 
 
-def card_alarm(alarm: dict, now: datetime, color, hour24=True):
-    flash = int(now.timestamp()) % 2 == 0
+def card_alarm(alarm: dict, now: datetime, color, hour24=True, opts=None):
+    o = opts or {}
+    flash = o.get("flash", True) and int(now.timestamp() / 2) % 2 == 0  # toggles every 2 s
     img, d = card(color if flash else (255, 200, 0), glow=flash)
     draw_icon(d, (11, 2), "alarm", (255, 200, 0) if flash else color)
     centered(d, 13, "WAKE UP", WHITE)
@@ -457,8 +546,9 @@ def card_alarm(alarm: dict, now: datetime, color, hour24=True):
     if m.get("start"):
         t = time_text(m["start"], hour24)
         centered(d, 19, t, (255, 200, 0))
-    title = wrap(m.get("title") or "")
-    centered(d, 25, page(title, 1)[0], SOFT)
+    if o.get("show_meeting", True):
+        title = wrap(m.get("title") or "")
+        centered(d, 25, page(title, 1, 4)[0], SOFT)
     return img
 
 

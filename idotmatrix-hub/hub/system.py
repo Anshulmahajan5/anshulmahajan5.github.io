@@ -80,3 +80,49 @@ def lan_ip() -> str:
         return "127.0.0.1"
     finally:
         s.close()
+
+
+def set_low_priority(enable: bool = True) -> str:
+    """Run Pixel Hub below normal priority so it never slows down renders or games."""
+    try:
+        import psutil
+
+        p = psutil.Process()
+        if sys.platform == "win32":
+            p.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS if enable else psutil.NORMAL_PRIORITY_CLASS)
+        else:
+            if enable:
+                p.nice(10)
+        return "low" if enable else "normal"
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not change priority: %s", exc)
+        return "unchanged"
+
+
+def user_idle_seconds() -> float | None:
+    """Seconds since the last keyboard/mouse input, or None if unknown."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class LASTINPUTINFO(ctypes.Structure):
+                _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+            info = LASTINPUTINFO()
+            info.cbSize = ctypes.sizeof(info)
+            if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+                return None
+            return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000.0
+        if sys.platform == "darwin":
+            out = subprocess.run(["ioreg", "-c", "IOHIDSystem", "-d", "4", "-r", "-k", "HIDIdleTime"],
+                                 capture_output=True, text=True, timeout=5).stdout
+            for line in out.splitlines():
+                if "HIDIdleTime" in line:
+                    return int(line.split("=")[-1].strip()) / 1e9
+            return None
+        if shutil.which("xprintidle"):
+            out = subprocess.run(["xprintidle"], capture_output=True, text=True, timeout=5).stdout.strip()
+            return int(out) / 1000.0
+    except Exception as exc:  # noqa: BLE001
+        log.debug("idle detection failed: %s", exc)
+    return None

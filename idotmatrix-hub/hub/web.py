@@ -78,6 +78,10 @@ async def start_web(hub, port: int) -> None:
             "screens": [{"id": k, "label": v[0], "desc": v[1]} for k, v in C.SCREENS.items()],
             "priority_labels": C.PRIORITY_ITEMS,
             "lead_options": C.LEAD_OPTIONS,
+            "screen_options": {k: [{"key": o[0], "label": o[1], "type": o[2], "default": o[3],
+                                    "choices": o[4], "help": o[5] if len(o) > 5 else ""} for o in v]
+                               for k, v in C.SCREEN_OPTIONS.items()},
+            "update_modes": C.UPDATE_MODES,
             "default_colors": {k: rgb_hex(v) for k, v in DEFAULT_COLORS.items()},
             "lan_ip": lan_ip(),
             "platform": sys.platform,
@@ -119,6 +123,11 @@ async def start_web(hub, port: int) -> None:
             "keep_awake": hub.awake,
             "logs": [line for line in hub.logs.lines if line["t"] > since][-150:],
             "sources": {k: not v[0].done() for k, v in hub.tasks.items()},
+            "self_usage": s.self_usage,
+            "priority": hub.priority,
+            "frame_mode": s.frame_mode,
+            "writes": {"hour": sum(1 for w in s.writes if w > t - 3600),
+                       "day": len(s.writes)},
         })
 
     async def frame_png(request):
@@ -129,8 +138,12 @@ async def start_web(hub, port: int) -> None:
         name = request.match_info["name"]
         if name not in C.SCREENS:
             raise web.HTTPNotFound()
+        from . import render as R
+
         colors = hub.director.colors(hub.cfg)
-        img = render_demo(name, colors, hub.cfg["device"].get("hour24", False))
+        R.STYLE["border"] = max(0.2, min(1.0, float(hub.cfg["care"].get("border_brightness", 60)) / 100))
+        img = render_demo(name, colors, hub.cfg["device"].get("hour24", False),
+                          opts=hub.cfg["display"].get("screen_opts", {}))
         return web.Response(body=png_bytes(img), content_type="image/png",
                             headers={"Cache-Control": "no-store"})
 

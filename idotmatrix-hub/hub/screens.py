@@ -1,4 +1,14 @@
-"""Decides what the frame shows, in the priority order chosen in the control panel."""
+"""Decides what the frame shows, and protects the frame while doing it.
+
+Priority order and per-screen options come from the control panel.
+
+Frame care:
+* Routine updates are rate-limited (gentle 15 s / balanced 6 s / live 2 s).
+  Only alarms, new alerts and screen switches go out immediately.
+* Unchanged images are never re-sent.
+* Away from the PC (no mouse/keyboard) or quiet hours -> dim or screen off.
+* Brightness is capped; borders are dimmed; backgrounds are always black.
+"""
 
 from __future__ import annotations
 
@@ -8,14 +18,16 @@ import time
 from datetime import datetime, timedelta
 
 from . import render as R
-from .config import hex_to_rgb
+from .config import UPDATE_MODES, hex_to_rgb
 from .demo import render_demo
 from .display import Display
 from .state import Alert, HubState
+from .system import user_idle_seconds
 
 log = logging.getLogger("hub.screens")
 
 IDLE_ORDER = ["clock", "weather_pc", "pc", "apps", "notifications", "unread"]
+URGENT = {"alarm", "mail", "slack", "phone"}
 
 
 def in_quiet(q: dict, now: datetime) -> bool:
@@ -37,9 +49,14 @@ class Director:
         self.get_cfg = get_cfg
         self.alert: Alert | None = None
         self.alert_until = 0.0
+        self.alert_len = 20
         self.idle_idx = 0
         self.idle_switch = 0.0
         self.brightness: int | None = None
+        self.last_upload = 0.0
+        self.last_screen = ""
+        self.idle_secs: float | None = None
+        self.idle_checked = 0.0
 
     def colors(self, cfg: dict) -> dict:
         c = dict(R.DEFAULT_COLORS)
@@ -47,81 +64,141 @@ class Director:
             c[k] = hex_to_rgb(v, c.get(k, (200, 200, 200)))
         return c
 
+    # ---- environment ------------------------------------------------------
+    async def _away(self, care: dict) -> bool:
+        if care.get("away_action", "none") == "none":
+            return False
+        if time.time() - self.idle_checked > 20:
+            self.idle_checked = time.time()
+            self.idle_secs = await asyncio.to_thread(user_idle_seconds)
+        return self.idle_secs is not None and self.idle_secs >= 60 * float(care.get("away_minutes", 10))
+
+    # ---- main loop --------------------------------------------------------
     async def run(self) -> None:
         while True:
             cfg = self.get_cfg()
-            now = datetime.now().astimezone()
-            quiet = in_quiet(cfg["display"]["quiet"], now)
-            want = int(cfg["display"]["quiet"]["brightness"] if quiet else cfg["device"]["brightness"])
-            if want != self.brightness:
-                await self.display.set_brightness(want)
-                self.brightness = want
             try:
-                name, img = self.pick(cfg, now, quiet)
+                await self.tick(cfg)
             except Exception:  # noqa: BLE001
-                log.exception("could not draw screen")
-                name, img = "error", R.card_text([("OOPS", R.RED)], R.RED)
-            self.state.screen = name
-            await self.display.show(img)
+                log.exception("display update failed")
             self.state.changed.clear()
             try:
                 await asyncio.wait_for(self.state.changed.wait(),
                                        timeout=max(0.5, float(cfg["display"]["refresh_seconds"])))
             except asyncio.TimeoutError:
                 pass
-            await asyncio.sleep(0.3)  # don't flood Bluetooth when many things change at once
+            await asyncio.sleep(0.3)  # coalesce bursts of changes
 
-    # ------------------------------------------------------------------
+    async def tick(self, cfg: dict) -> None:
+        care = cfg["care"]
+        R.STYLE["border"] = max(0.2, min(1.0, float(care.get("border_brightness", 60)) / 100))
+        now = datetime.now().astimezone()
+        t = time.time()
+        quiet = in_quiet(cfg["display"]["quiet"], now)
+        away = await self._away(care)
+
+        name, img = self.pick(cfg, now, quiet)
+        urgent = name in URGENT
+
+        # --- power + brightness -------------------------------------------
+        off = (away and care.get("away_action") == "off") or (quiet and care.get("night_action") == "off")
+        if off and urgent and (name == "alarm" or care.get("wake_for_alerts", True)):
+            off = False  # light up for the alert, then go dark again
+        cap = int(care.get("max_brightness", 70))
+        if quiet:
+            want = int(cfg["display"]["quiet"]["brightness"])
+        elif away and care.get("away_action") == "dim":
+            want = int(care.get("away_brightness", 10))
+        else:
+            want = int(cfg["device"]["brightness"])
+        if name == "alarm":
+            want = max(want, int(cfg["device"]["brightness"]))  # alarm must be visible
+        want = max(5, min(want, cap))
+        self.state.frame_mode = {"off": off, "away": away, "quiet": quiet, "brightness": want}
+        if off:
+            await self.display.power(False)
+            self.state.screen = "off (away)" if away else "off (night)"
+            return
+        await self.display.power(True)
+        if want != self.brightness:
+            await self.display.set_brightness(want)
+            self.brightness = want
+
+        # --- built-in clock: no image uploads at all -----------------------
+        if name == "clock" and cfg["display"]["screen_opts"].get("clock", {}).get("native"):
+            o = cfg["display"]["screen_opts"]["clock"]
+            if await self.display.show_native_clock(o.get("native_style", 0), o.get("show_date", True),
+                                                    cfg["device"].get("hour24", False),
+                                                    self.colors(cfg)["clock"]):
+                self.last_upload, self.last_screen = t, name
+            self.state.screen = "clock (built-in)"
+            self.state.frame_png = R_png(img)
+            return
+
+        # --- update budget -----------------------------------------------------
+        gap = UPDATE_MODES.get(care.get("update_mode", "gentle"), 15)
+        if urgent or name != self.last_screen or t - self.last_upload >= gap:
+            if await self.display.show(img):
+                self.last_upload = t
+            self.last_screen = name
+        self.state.screen = name
+
+    # ---- choosing the screen ------------------------------------------------
     def pick(self, cfg: dict, now: datetime, quiet: bool):
         d = cfg["display"]
         h24 = cfg["device"].get("hour24", False)
         colors = self.colors(cfg)
+        opts = d.get("screen_opts", {})
         t = time.time()
 
         if self.state.forced and t < self.state.forced[1]:
             name = self.state.forced[0]
-            return f"{name} (preview)", render_demo(name, colors, h24, now)
+            return f"{name} (preview)", render_demo(name, colors, h24, now, opts)
 
         for item in d["priority"]:
             if not item.get("on", True):
                 continue
             p = item["id"]
             if p == "alarm" and self.state.alarm.get("ringing"):
-                return "alarm", R.card_alarm(self.state.alarm, now, colors["alarm"], h24)
+                return "alarm", R.card_alarm(self.state.alarm, now, colors["alarm"], h24, opts.get("alarm"))
 
             if p == "alert":
-                a = self._current_alert(d, quiet, t)
+                a = self._current_alert(cfg, quiet, t)
                 if a:
-                    remaining = (self.alert_until - t) / max(1, d["alert_seconds"])
+                    o = opts.get(a.kind, {})
+                    remaining = (self.alert_until - t) / max(1, self.alert_len)
                     age = R.age_text(t - a.created) if a.kind == "slack" else None
-                    return a.kind, R.card_message(a.icon, a.color or colors[a.kind], a.sender, a.text,
-                                                  now, remaining, h24, badge=a.badge, age=age)
+                    layout = o.get("layout", "detail") if a.kind == "mail" else "detail"
+                    return a.kind, R.card_message(a.icon, a.color or colors[a.kind], a.sender, a.text, now,
+                                                  remaining, h24, badge=a.badge, age=age, layout=layout,
+                                                  show_text=o.get("show_text", True))
 
             if p == "meeting" and cfg["calendar"].get("enabled"):
                 window = timedelta(minutes=int(d.get("meeting_window_minutes", 15)))
                 for m in self.state.meetings:
-                    until = m["start"] - now
-                    if timedelta(seconds=-60) < until <= window:
+                    if timedelta(seconds=-60) < m["start"] - now <= window:
                         return "meeting", R.card_meeting(m, now, colors["meeting"], h24,
-                                                         int(d.get("meeting_window_minutes", 15)))
+                                                         int(d.get("meeting_window_minutes", 15)),
+                                                         opts.get("meeting"))
 
             if p == "music" and cfg["music"].get("enabled") and self.state.music:
                 m = dict(self.state.music)
-                if t - m.get("updated", 0) < 15:
+                if t - m.get("updated", 0) < 20:
                     if m.get("playing"):
                         m["position"] = (m.get("position") or 0) + (t - m["updated"])
                         if m.get("duration"):
                             m["position"] = min(m["position"], m["duration"])
-                    return "music", R.card_music(m, now, colors["music"], h24)
+                    return "music", R.card_music(m, now, colors["music"], h24, opts.get("music"))
 
             if p == "render" and cfg["render"].get("enabled") and self.state.render:
-                return "render", R.card_render(self.state.render, now, colors["render"])
+                return "render", R.card_render(self.state.render, now, colors["render"], opts.get("render"))
 
             if p == "idle":
                 return self._idle(cfg, now, colors, h24, t)
         return self._idle(cfg, now, colors, h24, t)
 
-    def _current_alert(self, d: dict, quiet: bool, t: float) -> Alert | None:
+    def _current_alert(self, cfg: dict, quiet: bool, t: float) -> Alert | None:
+        d = cfg["display"]
         if self.alert and t < self.alert_until:
             return self.alert
         self.alert = None
@@ -129,7 +206,7 @@ class Director:
         if not q:
             return None
         if quiet and not d["quiet"].get("alerts"):
-            q.clear()  # counters still update; just no pop-ups at night
+            q.clear()  # counts still update; no pop-ups at night
             return None
         if len(q) > 3:  # burst: one summary instead of a long queue
             kinds = sorted({a.kind.upper() for a in q})
@@ -138,13 +215,17 @@ class Director:
             self.alert = Alert("phone", "bell", None, f"{n} NEW", " ".join(kinds))
         else:
             self.alert = q.popleft()
-        self.alert_until = t + max(3, int(d["alert_seconds"]))
+        o = d.get("screen_opts", {}).get(self.alert.kind, {})
+        self.alert_len = max(3, int(o.get("seconds") or d.get("alert_seconds", 20)))
+        self.alert_until = t + self.alert_len
         return self.alert
 
     def _idle(self, cfg, now, colors, h24, t):
         d = cfg["display"]
+        opts = d.get("screen_opts", {})
         enabled = d.get("idle_screens", {})
-        recent = [n for n in self.state.notifications if t - n["time"] < 2 * 3600]
+        max_age = float(opts.get("notifications", {}).get("max_age_hours", 2)) * 3600
+        recent = [n for n in self.state.notifications if t - n["time"] < max_age]
         avail = []
         for name in IDLE_ORDER:
             if not enabled.get(name, False):
@@ -164,20 +245,26 @@ class Director:
             avail = ["clock"]
         if t >= self.idle_switch:
             self.idle_idx += 1
-            self.idle_switch = t + max(3, int(d.get("idle_seconds", 10)))
+            self.idle_switch = t + max(5, int(d.get("idle_seconds", 20)))
         name = avail[self.idle_idx % len(avail)]
         weather = self.state.weather if cfg["weather"].get("enabled") else None
         pc = self.state.pc if cfg["pc"].get("enabled") else None
         c = colors[name]
         online = self.state.device.get("status") in ("connected", "preview")
         if name == "clock":
-            return name, R.card_clock(now, weather, pc, c, h24, online)
+            return name, R.card_clock(now, weather, pc, c, h24, online, opts.get("clock"))
         if name == "weather_pc":
-            return name, R.card_weather_pc(weather, pc, c)
+            return name, R.card_weather_pc(weather, pc, c, opts.get("weather_pc"))
         if name == "pc":
-            return name, R.card_pc(pc, c)
+            return name, R.card_pc(pc, c, opts.get("pc"))
         if name == "apps":
             return name, R.card_apps(self.state.apps, c)
         if name == "notifications":
             return name, R.card_notifications(recent, now, c, h24)
         return name, R.card_unread(self.state.unread_rows(), c)
+
+
+def R_png(img) -> bytes:
+    from .display import png_bytes
+
+    return png_bytes(img)

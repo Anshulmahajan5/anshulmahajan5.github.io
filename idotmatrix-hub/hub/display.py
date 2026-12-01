@@ -7,7 +7,9 @@ flashed to the device, so firmware and warranty are untouched.
 from __future__ import annotations
 
 import asyncio
+import collections
 import hashlib
+import time
 import io
 import logging
 import os
@@ -44,6 +46,9 @@ class Display:
         self.state = state
         self._last: str | None = None
         self._lock = asyncio.Lock()
+        self.powered: bool | None = None
+        # timestamps of image uploads in the last 24 h (shown as "frame updates")
+        state.writes = collections.deque(maxlen=200_000)
 
     async def run(self) -> None: ...
     async def stop(self) -> None: ...
@@ -51,17 +56,41 @@ class Display:
     async def power(self, on: bool) -> None: ...
     def set_address(self, address: str) -> None: ...
 
-    async def show(self, img: Image.Image) -> None:
+    async def show(self, img: Image.Image) -> bool:
+        """Upload if different from what's on the frame. Returns True if uploaded."""
         data = png_bytes(img)
-        self.state.frame_png = data
         digest = hashlib.sha1(data).hexdigest()
         if digest == self._last:
-            return
+            return False
         async with self._lock:
             ok = await self._send(data)
+        if ok:
+            self.state.frame_png = data
+            self._record_write()
         self._last = digest if ok else None
+        return ok
+
+    async def show_native_clock(self, style: int, show_date: bool, hour24: bool, rgb) -> bool:
+        """Switch the frame to its own clock (no images uploaded while it shows)."""
+        key = f"native:{style}:{show_date}:{hour24}:{tuple(rgb)}"
+        if key == self._last:
+            return False
+        async with self._lock:
+            ok = await self._native_clock(style, show_date, hour24, rgb)
+        self._last = key if ok else None
+        return ok
+
+    def _record_write(self) -> None:
+        w = self.state.writes
+        w.append(time.time())
+        cutoff = time.time() - 86400
+        while w and w[0] < cutoff:
+            w.popleft()
 
     async def _send(self, data: bytes) -> bool:
+        return True
+
+    async def _native_clock(self, style, show_date, hour24, rgb) -> bool:
         return True
 
 
@@ -127,6 +156,7 @@ class BleDisplay(Display):
                 await asyncio.wait_for(self.conn.connect(), timeout=20)
                 self.connected = True
                 self._last = None  # resend the current frame
+                self.powered = None
                 self._last_error = ""
                 self._status("connected", f"Connected to {self.address}")
                 log.info("frame connected: %s", self.address)
@@ -157,12 +187,44 @@ class BleDisplay(Display):
             await Common().setBrightness(self._brightness)
 
     async def power(self, on: bool) -> None:
-        if not self.connected:
+        if not self.connected or self.powered == on:
             return
         from idotmatrix import Common
 
         async with self._lock:
             await (Common().screenOn() if on else Common().screenOff())
+        self.powered = on
+
+    async def sync_time(self) -> None:
+        from datetime import datetime
+
+        from idotmatrix import Common
+
+        n = datetime.now()
+        async with self._lock:
+            await Common().setTime(n.year, n.month, n.day, n.hour, n.minute, n.second)
+        self._synced = time.time()
+
+    async def _native_clock(self, style, show_date, hour24, rgb) -> bool:
+        if not self.connected:
+            return False
+        from idotmatrix import Clock
+
+        if time.time() - getattr(self, "_synced", 0) > 6 * 3600:
+            # the built-in clock needs the right time (we already hold the lock here)
+            from datetime import datetime
+
+            from idotmatrix import Common
+
+            n = datetime.now()
+            await Common().setTime(n.year, n.month, n.day, n.hour, n.minute, n.second)
+            self._synced = time.time()
+        r, g, b = (int(c) for c in rgb)
+        ok = await Clock().setMode(int(style) % 8, bool(show_date), bool(hour24), r, g, b)
+        if ok is False:
+            return False
+        self._image_mode = False  # next image upload must re-enter image mode
+        return True
 
     async def _send(self, data: bytes) -> bool:
         if not self.connected:

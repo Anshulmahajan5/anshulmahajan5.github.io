@@ -14,10 +14,12 @@ import webbrowser
 
 from . import config as C
 from .display import BleDisplay, PreviewDisplay
+from .procscan import ProcessScanner
 from .screens import Director
 from .sources import gcal, mail, media, pcstats, phone, render_watch, slack, weather
 from .state import HubState, UILogHandler
-from .system import keep_awake
+from .sources.render_watch import RenderTracker
+from .system import keep_awake, set_low_priority
 
 log = logging.getLogger("hub")
 
@@ -42,6 +44,9 @@ class Hub:
         self.display = PreviewDisplay(self.state) if preview else BleDisplay(self.state, self.cfg["device"]["address"])
         self.director = Director(self.state, self.display, lambda: self.cfg)
         self.calendar = gcal.CalendarService(self.state, lambda: self.cfg)
+        self.tracker = RenderTracker(self.state)
+        self.scanner = ProcessScanner(self.state, lambda: self.cfg)
+        self.priority = "normal"
         self.tasks: dict[str, tuple[asyncio.Task, str]] = {}
         self.awake = "off"
 
@@ -54,7 +59,7 @@ class Hub:
     # ---- sources -------------------------------------------------------
     def apply_sources(self) -> None:
         for name, fn in SOURCES.items():
-            section = self.cfg.get(name, {})
+            section = {**self.cfg.get(name, {}), "_perf": self.cfg["system"].get("performance", "eco")}
             sig = json.dumps(section, sort_keys=True, default=str)
             running = self.tasks.get(name)
             if running and (not section.get("enabled") or running[1] != sig or running[0].done()):
@@ -98,6 +103,8 @@ class Hub:
             self.display.set_address(self.cfg["device"]["address"])
         if self.cfg["system"]["keep_awake"] != old["system"]["keep_awake"]:
             self.awake = keep_awake(self.cfg["system"]["keep_awake"])
+        if self.cfg["system"].get("low_priority") != old["system"].get("low_priority"):
+            self.priority = set_low_priority(self.cfg["system"].get("low_priority", True))
         if self.cfg["calendar"] != old["calendar"]:
             self.calendar.check_now()
         self.apply_sources()
@@ -116,8 +123,11 @@ class Hub:
             webbrowser.open(url)
         if self.cfg["system"].get("keep_awake"):
             self.awake = keep_awake(True)
+        if self.cfg["system"].get("low_priority", True):
+            self.priority = set_low_priority(True)
         asyncio.create_task(self._supervise("display", self.display.run()))
         asyncio.create_task(self._supervise("calendar", self.calendar.run()))
+        asyncio.create_task(self._supervise("processes", self.scanner.run()))
         self.apply_sources()
         try:
             await self.director.run()

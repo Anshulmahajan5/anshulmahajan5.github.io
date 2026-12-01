@@ -58,6 +58,11 @@ class HubState:
         self.screen: str = ""
         self.frame_png: bytes = b""
         self.forced: tuple[str, float] | None = None  # (screen, until)
+        self.proc_names: set[str] = set()
+        self.self_usage: dict = {}
+        self.frame_mode: dict = {}
+        self.writes = collections.deque(maxlen=200_000)
+        self.render_tracker = None
         self.changed = asyncio.Event()
 
     def poke(self) -> None:

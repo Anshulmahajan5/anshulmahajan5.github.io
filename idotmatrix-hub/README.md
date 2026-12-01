@@ -8,10 +8,33 @@ Pixel Hub turns your iDotMatrix pixel frame into a live desk dashboard. You cont
 | ✉️ **New mail** / 💬 **Slack** / 📱 **phone notification** | The moment one arrives |
 | 📅 **Meeting countdown** | When a meeting is about to start |
 | 🎵 **Now playing** | Music is playing (Spotify, YouTube, Apple Music…), with time and progress |
-| 🎬 **Render progress** | A render is running (exact % from Blender, or auto-detected) |
+| 🎬 **Render progress** | Render-queue jobs (B-Renderon, Blender Render Queue…): job, %, ETA or frame, number of jobs, "renders done" alert |
 | 🕑 **Clock · Weather + PC · PC usage · App status · Notifications · Unread** | Otherwise, rotating |
 
-You choose the order in **Screens → What wins the screen**. You can also turn any screen off and change its colors there.
+You choose the order in **Screens → What wins the screen**. Every screen has an on/off switch, a color and a **Customize** panel. Examples:
+- **Mail:** three layouts: sender + subject, big unread count, or sender only.
+- **Slack and phone:** hide the message text for privacy.
+- **Music:** choose which parts to show.
+- **Meeting countdown:** minutes or mm:ss.
+- **Render:** the bottom line shows ETA, elapsed time or frame number.
+- **Weather + PC:** pick which rows to show.
+- **Clock:** can use the frame's built-in clock.
+
+## Frame care (longer LED life)
+
+- **Update limit.** Clock, weather, PC, music and render screens update at most every **15 s (Gentle)**, 6 s (Balanced) or 2 s (Live). Alarms and new messages are always instant, and an unchanged image is never re-sent. In testing, one minute of music took 4 updates in Gentle mode instead of 30. The frame may save every image to its memory, so fewer updates is safer.
+- **The screen sleeps when you're away.** After N minutes without mouse or keyboard it dims or turns off, and it wakes briefly for new messages. During quiet hours it can dim or turn off too.
+- **Brightness limit and dimmed borders.** The border is lit on every screen, so it's dimmed to spread the wear.
+- **Black backgrounds.** Most LEDs are off most of the time.
+- **Built-in clock option.** Uses the frame's own clock, so no images are sent while it shows.
+- The **Frame care** card shows live counts of frame updates (last hour and last 24 h).
+
+## Light on your PC
+
+- Runs at **low priority**, so renders and games always come first.
+- **Eco mode** (default) takes one shared process scan every 10 s. GPU stats come from NVIDIA's driver library, so no programs are launched.
+- The control panel stops polling when its browser tab is hidden.
+- In testing Pixel Hub used **about 0.05–0.2% CPU and about 67 MB RAM**. Settings → Performance shows your live numbers.
 
 > **Warranty-safe.** Pixel Hub uses the same Bluetooth commands as the official iDotMatrix app. Nothing is installed on the frame, and its firmware is never touched. To go back to normal, quit Pixel Hub and open the iDotMatrix app.
 
@@ -63,7 +86,7 @@ All of these are also in the control panel, next to the settings they belong to.
 - **Slack:** create a small private Slack app from the manifest shown in *Connections → Slack*.
 - **Android notifications:** use MacroDroid's *Notification Received → HTTP Request*. *Connections → Phone* shows the exact URL and key to use.
 - **iPhone:** iOS doesn't let apps read other apps' notifications. Mail and Slack still work directly.
-- **Blender render %:** install `extras/blender_pixelhub.py` as an add-on.
+- **Render queue (B-Renderon, Blender Render Queue, command line):** background Blender jobs are detected automatically, showing job name, frame range and number of jobs. For an **exact %** (frames + samples, so stills too), install `extras/blender_pixelhub.py` as an add-on and click **Save Preferences** in every Blender version your queue uses. Jobs launched with `--factory-startup` skip add-ons. They still show, just without a %.
 - **Other apps/scripts:** `POST http://127.0.0.1:8766/api/render {"name":"KeyShot","progress":0.4,"eta":600}`.
 - **Music:** works on Windows (anything in the volume pop-up), Mac (Spotify / Apple Music) and Linux (install `playerctl`).
 - **GPU usage:** NVIDIA cards only.

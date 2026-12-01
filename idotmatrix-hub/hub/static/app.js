@@ -240,7 +240,9 @@ function renderDashboard() {
   const re = ST.render;
   $("#d-render").hidden = !re;
   if (re) {
-    $("#d-render-t").textContent = re.name + (re.source === "process" ? " (detected)" : "");
+    $("#d-render-t").textContent = re.name + (re.jobs > 1 ? ` + ${re.jobs - 1} more in queue` : "") +
+      (re.frames ? ` · frame ${Math.round(re.frame || 0)}/${Math.round(re.frames)}` : "") +
+      (re.source === "detected" ? " (detected by CPU use)" : "");
     $("#d-render-n").textContent = re.progress != null ? Math.round(re.progress * 100) + "%" : "…";
     $("#d-render-m").textContent = re.eta ? "• ETA " + mmss(re.eta) : "• " + mmss(Date.now() / 1000 - re.started);
     $("#d-render-b").style.width = re.progress != null ? re.progress * 100 + "%" : "100%";
@@ -266,6 +268,21 @@ function renderDashboard() {
   $("#screen-name").textContent = (ST.screen || "-").replace("_", " + ").toUpperCase();
 }
 
+function renderCare() {
+  const w = ST.writes || {};
+  $("#cs-hour").textContent = w.hour ?? "-";
+  $("#cs-day").textContent = w.day ?? "-";
+  const fm = ST.frame_mode || {};
+  $("#cs-bright").textContent = fm.off ? "OFF" : (fm.brightness != null ? fm.brightness + "%" : "-");
+  const why = fm.off ? (fm.away ? "Screen is off because you're away." : "Screen is off for the night.")
+    : fm.away ? "Dimmed because you're away." : fm.quiet ? "Dimmed for quiet hours." : "";
+  $("#cs-mode").textContent = why;
+  $("#frame-mode").textContent = why;
+  const su = ST.self_usage || {};
+  $("#su-cpu").textContent = su.cpu != null ? su.cpu.toFixed(1) + "%" : "-";
+  $("#su-ram").textContent = su.ram_mb != null ? Math.round(su.ram_mb) + " MB" : "-";
+  $("#su-prio").textContent = ST.priority || "-";
+}
 function renderStatus() {
   const dev = ST.device || {};
   const dk = { connected: "ok", preview: "ok", searching: "warn", connecting: "warn" }[dev.status] || "bad";
@@ -330,13 +347,29 @@ function buildGallery() {
         <span class="switch"><input type="checkbox" data-path="${SCREEN_TOGGLE[s.id]}" data-rerender="tiles"><b></b></span></div>
       <div class="desc">${esc(s.desc)}</div>
       <div class="ft"><input type="color" data-path="display.colors.${s.id}" data-default="${META.default_colors[s.id] || "#cccccc"}">
-        <button class="btn small" data-show="${s.id}">Show on frame</button></div>
+        <span>${(META.screen_options[s.id] || []).length ? `<button class="btn small" data-custom="${s.id}">Customize</button>` : ""}
+        <button class="btn small" data-show="${s.id}">Show</button></span></div>
+      <div class="opts" id="opts-${s.id}" hidden>${screenOptionFields(s.id)}</div>
     </div>`).join("");
   bindAll($("#gallery"));
+  $$("[data-custom]").forEach((b) => b.addEventListener("click", () => {
+    const el = $("#opts-" + b.dataset.custom);
+    el.hidden = !el.hidden;
+    b.textContent = el.hidden ? "Customize" : "Done";
+  }));
   $$("[data-show]").forEach((b) => b.addEventListener("click", () => {
     act("show", { screen: b.dataset.show }); toast("Showing on the frame for 15 s");
   }));
   RERENDER.tiles();
+}
+function screenOptionFields(id) {
+  const opts = META.screen_options[id] || [];
+  return opts.map((o) => {
+    const path = `display.screen_opts.${id}.${o.key}`;
+    if (o.type === "bool") return field(path, o.label, "bool", { help: o.help });
+    if (o.type === "num") return field(path, o.label, "num", { min: 1, max: 3600, help: o.help });
+    return field(path, o.label, "select", { options: o.choices, num: typeof o.default === "number", help: o.help });
+  }).join("");
 }
 function refreshGallery() {
   const t = Date.now();
@@ -484,12 +517,17 @@ function buildForms() {
 
   fillForm("#render-form", [
     field("render.enabled", "Show render status", "bool"),
-    field("render.watch_processes", "Detect render apps automatically", "bool", { help: "Spinning ring when a render app is using lots of CPU" }),
-    field("render.processes", "Render apps", "list"),
+    field("render.detect_blender_background", "Detect render-queue jobs", "bool", { help: "Background Blender renders from B-Renderon, Blender Render Queue, command line… Shows the job name, frame range and number of jobs." }),
+    field("render.notify_done", "Alert when all renders finish", "bool"),
+    field("render.watch_processes", "Detect other render apps by CPU use", "bool", { help: "KeyShot, After Effects… (no exact %)" }),
+    field("render.processes", "Other render apps", "list"),
     field("render.cpu_threshold", "CPU % that counts as rendering", "num", { min: 10, max: 100 }),
-  ].join("") + `<details><summary>Exact progress from Blender (recommended)</summary>
-    <p class="help">Download <a href="/extras/blender_pixelhub.py">blender_pixelhub.py</a>, then in Blender:
-      <i>Edit → Preferences → Add-ons → Install…</i> → pick the file → tick it. Renders now show real % and ETA.</p></details>
+  ].join("") + `<details open><summary>Exact % for your render queue (recommended)</summary>
+    <p class="help">1. Download <a href="/extras/blender_pixelhub.py">blender_pixelhub.py</a>.<br>
+      2. In Blender: <i>Edit → Preferences → Add-ons → Install…</i> → pick the file → tick it → <b>Save Preferences</b>.<br>
+      3. Repeat in <b>each Blender version</b> your queue app uses. Queue jobs then report frame + sample progress,
+         so even single-frame stills show a real % and ETA.<br>
+      If your queue app starts jobs with <code>--factory-startup</code>, add-ons are skipped. The job still shows, just without a %.</p></details>
     <details><summary>Any other app or script</summary>
     <pre class="code">curl -X POST http://127.0.0.1:${CFG.system.ui_port}/api/render \\
   -H "Content-Type: application/json" \\
@@ -530,6 +568,24 @@ function buildForms() {
     3. <i>Basic Information → App-Level Tokens → Generate</i>, add scope <code>connections:write</code> → paste the <code>xapp-</code> token above.<br>
     4. <i>Install App → Install to Workspace</i> → paste the <b>User OAuth Token</b> (<code>xoxp-</code>) above.<br>
     Some company workspaces need an admin to approve the install.</p></details>`);
+
+  fillForm("#care-form", [
+    field("care.update_mode", "Routine updates", "select", { options: [["gentle", "Gentle - at most every 15 s (recommended)"],
+      ["balanced", "Balanced - at most every 6 s"], ["live", "Live - every 2 s (most wear)"]],
+      help: "Clock, weather, PC, music progress, render %. Alerts are always instant." }),
+    field("care.max_brightness", "Brightness limit (%)", "num", { min: 5, max: 100, help: "Nothing can go brighter than this" }),
+    field("care.border_brightness", "Border brightness (%)", "num", { min: 20, max: 100, help: "Border pixels are lit on every screen, so they're dimmed to wear evenly" }),
+    field("care.away_action", "When I'm away from the PC", "select", { options: [["off", "Turn the screen off"], ["dim", "Dim it"], ["none", "Do nothing"]] }),
+    field("care.away_minutes", "Away after (minutes without mouse/keyboard)", "num", { min: 1, max: 240 }),
+    field("care.away_brightness", "Dimmed brightness (%)", "num", { min: 5, max: 100 }),
+    field("care.night_action", "During quiet hours", "select", { options: [["dim", "Dim (quiet brightness)"], ["off", "Turn the screen off"]] }),
+    field("care.wake_for_alerts", "Wake up for new mail / messages", "bool", { help: "Lights up for the alert, then goes back to sleep" }),
+  ].join(""));
+
+  fillForm("#perf-form", [
+    field("system.performance", "Pixel Hub activity", "select", { options: [["eco", "Eco - lightest on your PC (recommended)"], ["balanced", "Balanced - faster PC stats"]] }),
+    field("system.low_priority", "Run at low priority", "bool", { help: "Renders and games always get the CPU first" }),
+  ].join(""));
 
   fillForm("#system-form", [
     field("system.keep_awake", "Prevent this computer from sleeping", "bool", { help: "Needed for the alarm and live updates" }),
@@ -590,6 +646,7 @@ async function poll() {
     renderStatus();
     renderDashboard();
     renderCalendar();
+    renderCare();
     renderLogs();
     const img = new Image();
     img.onload = () => { $("#frame").src = img.src; };
@@ -647,8 +704,8 @@ async function init() {
 
   showTab((location.hash || "#dashboard").slice(1));
   poll();
-  setInterval(poll, 1000);
-  setInterval(() => { if ($("#tab-screens").classList.contains("active")) refreshGallery(); }, 4000);
+  setInterval(() => { if (!document.hidden) poll(); }, 1000);  // no work while the tab is hidden
+  setInterval(() => { if (!document.hidden && $("#tab-screens").classList.contains("active")) refreshGallery(); }, 2000);
 }
 function bindRefresh(path) {
   $$(`[data-path="${path}"]`).forEach((el) => writeInput(el, getPath(CFG, path)));

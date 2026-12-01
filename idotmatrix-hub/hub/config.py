@@ -29,6 +29,68 @@ SCREENS = {
     "alarm": ("Alarm", "Wake-up alarm before your first meeting"),
 }
 
+# Per-screen options: id -> [(key, label, type, default, extra)]
+#   type: bool | num | select (extra = [(value, label), ...]) ; help text optional as 6th item
+_ROW_CHOICES = [("cpu", "CPU %"), ("ram", "RAM %"), ("gpu", "GPU %"), ("gpu_temp", "GPU temp"),
+                ("net_down", "Download speed"), ("net_up", "Upload speed"), ("none", "(empty)")]
+SCREEN_OPTIONS: dict[str, list[tuple]] = {
+    "clock": [
+        ("show_date", "Show date", "bool", True, None),
+        ("show_weather", "Show weather", "bool", True, None),
+        ("show_cpu", "Show CPU bars", "bool", True, None),
+        ("native", "Use the frame's own built-in clock", "bool", False, None,
+         "Zero image uploads while the clock is showing - kindest to the frame, but uses the frame's own clock design"),
+        ("native_style", "Built-in clock style", "select", 0, [(i, f"Style {i + 1}") for i in range(8)]),
+    ],
+    "weather_pc": [
+        ("row1", "Row 1", "select", "cpu", _ROW_CHOICES),
+        ("row2", "Row 2", "select", "ram", _ROW_CHOICES),
+        ("row3", "Row 3", "select", "net_down", _ROW_CHOICES),
+    ],
+    "pc": [
+        ("show_gpu", "GPU bar (NVIDIA)", "bool", True, None),
+        ("show_net", "Network speed line", "bool", True, None),
+    ],
+    "apps": [],
+    "notifications": [
+        ("max_age_hours", "Keep notifications for (hours)", "num", 2, None),
+    ],
+    "unread": [],
+    "music": [
+        ("show_artist", "Show artist", "bool", True, None),
+        ("show_time", "Show time", "bool", True, None),
+        ("show_bar", "Show progress bar", "bool", True, None),
+        ("animate", "Animated equalizer", "bool", False, None, "Looks lively but uploads a new frame every refresh"),
+    ],
+    "mail": [
+        ("layout", "Layout", "select", "detail", [("detail", "Sender + subject"), ("count", "Big unread count"),
+                                                  ("sender", "Sender only (private)")]),
+        ("seconds", "Show for (seconds)", "num", 20, None),
+    ],
+    "slack": [
+        ("show_text", "Show message text", "bool", True, None, "Turn off for privacy - shows who, not what"),
+        ("seconds", "Show for (seconds)", "num", 20, None),
+    ],
+    "phone": [
+        ("show_text", "Show notification text", "bool", True, None, "Turn off for privacy"),
+        ("seconds", "Show for (seconds)", "num", 15, None),
+    ],
+    "meeting": [
+        ("style", "Countdown", "select", "minutes", [("minutes", "Minutes (8 MIN) - fewer updates"),
+                                                    ("mmss", "Minutes:seconds (8:35) - updates every second")]),
+        ("show_title", "Show meeting title", "bool", True, None),
+    ],
+    "render": [
+        ("bottom", "Bottom line", "select", "eta", [("eta", "Time left (ETA)"), ("elapsed", "Time elapsed"),
+                                                    ("frames", "Frame number")]),
+        ("show_name", "Show job name", "bool", True, None),
+    ],
+    "alarm": [
+        ("flash", "Flash the border", "bool", True, None, "Flashing = one frame update every 2 s while ringing"),
+        ("show_meeting", "Show meeting name", "bool", True, None),
+    ],
+}
+
 PRIORITY_ITEMS = {
     "alarm": "Alarm ringing",
     "alert": "New mail / Slack / phone alert",
@@ -39,18 +101,29 @@ PRIORITY_ITEMS = {
 }
 
 DEFAULTS: dict = {
-    "device": {"address": "", "brightness": 60, "hour24": False},
+    "device": {"address": "", "brightness": 45, "hour24": False},
+    "care": {
+        "update_mode": "gentle",      # gentle | balanced | live
+        "max_brightness": 70,
+        "border_brightness": 60,      # % - the always-lit border pixels
+        "away_action": "dim",         # none | dim | off  (no keyboard/mouse for away_minutes)
+        "away_minutes": 10,
+        "away_brightness": 10,
+        "night_action": "dim",        # dim | off  (during quiet hours)
+        "wake_for_alerts": True,      # light up for new mail/messages even when off
+    },
     "display": {
         "priority": [{"id": "alarm", "on": True}, {"id": "alert", "on": True},
                      {"id": "meeting", "on": True}, {"id": "music", "on": True},
                      {"id": "render", "on": True}, {"id": "idle", "on": True}],
         "idle_screens": {"clock": True, "weather_pc": True, "pc": True, "apps": True,
                          "notifications": True, "unread": True},
-        "idle_seconds": 10,
+        "idle_seconds": 20,
         "alert_seconds": 20,
         "refresh_seconds": 2,
         "meeting_window_minutes": 15,
         "colors": {},
+        "screen_opts": {sid: {o[0]: o[3] for o in opts} for sid, opts in SCREEN_OPTIONS.items()},
         "quiet": {"enabled": True, "start": "23:30", "end": "07:00", "brightness": 10, "alerts": False},
     },
     "weather": {"enabled": True, "city": "Mumbai", "latitude": None, "longitude": None,
@@ -68,9 +141,11 @@ DEFAULTS: dict = {
     "render": {
         "enabled": True,
         "watch_processes": True,
-        "processes": ["blender", "keyshot", "aerender", "afterfx", "adobe media encoder",
+        "detect_blender_background": True,
+        "processes": ["keyshot", "aerender", "afterfx", "adobe media encoder",
                       "resolve", "cinema 4d", "maya", "3dsmax", "houdini"],
         "cpu_threshold": 60,
+        "notify_done": True,
     },
     "mail": {"enabled": False, "poll_seconds": 60, "accounts": []},
     "slack": {
@@ -93,8 +168,11 @@ DEFAULTS: dict = {
         "snooze_minutes": 5,
         "sound": True,
     },
-    "system": {"keep_awake": True, "open_browser": True, "ui_port": 8766},
+    "system": {"keep_awake": True, "open_browser": True, "ui_port": 8766,
+               "performance": "eco", "low_priority": True},
 }
+
+UPDATE_MODES = {"gentle": 15, "balanced": 6, "live": 2}  # min seconds between routine frame updates
 
 LEAD_OPTIONS = [(15, "15 minutes"), (30, "30 minutes"), (45, "45 minutes"),
                 (60, "1 hour"), (90, "1 hour 30 minutes"), (120, "2 hours")]

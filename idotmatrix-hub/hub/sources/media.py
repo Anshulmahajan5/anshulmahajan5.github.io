@@ -96,6 +96,9 @@ async def _windows() -> dict | None:
 
 
 async def run(state: HubState, cfg: dict) -> None:
+    from ..procscan import PERF
+
+    base = PERF.get(cfg.get("_perf", "eco"), PERF["eco"])["music"]
     warned = False
     while True:
         try:
@@ -110,6 +113,8 @@ async def run(state: HubState, cfg: dict) -> None:
                 state.music = m
             else:
                 state.music = None
+                # nothing playing: check less often (macOS/Linux start a helper program each time)
+                await asyncio.sleep(base if sys.platform == "win32" else base * 2)
         except ImportError:
             if not warned:
                 log.warning("music: run `pip install -r requirements.txt` to enable Windows media info")
@@ -122,4 +127,4 @@ async def run(state: HubState, cfg: dict) -> None:
                 warned = True
             state.music = None
             await asyncio.sleep(30)
-        await asyncio.sleep(2)
+        await asyncio.sleep(base)

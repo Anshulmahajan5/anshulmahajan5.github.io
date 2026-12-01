@@ -1,86 +1,78 @@
-"""PC usage (CPU, RAM, GPU, network) and which apps are running."""
+"""PC usage (CPU, RAM, GPU, network) and which apps are running.
+
+Built to be light: one psutil call per metric, GPU read through NVIDIA's
+driver library (no programs launched), and app status taken from the shared
+process scan instead of scanning again.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import shutil
-import subprocess
 import time
 
 import psutil
 
 from ..config import hex_to_rgb
+from ..procscan import PERF
 from ..state import HubState
 
 log = logging.getLogger("hub.pc")
 
 
-def _nvidia() -> tuple[float, float] | None:
-    """(utilization %, temperature C) of the first NVIDIA GPU, if any."""
-    exe = shutil.which("nvidia-smi")
-    if not exe:
-        return None
-    try:
-        out = subprocess.run(
-            [exe, "--query-gpu=utilization.gpu,temperature.gpu", "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=5,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        ).stdout.strip().splitlines()
-        util, temp = (float(x) for x in out[0].split(","))
-        return util, temp
-    except Exception:  # noqa: BLE001
-        return None
+class _Gpu:
+    """NVIDIA GPU via NVML (nvidia-ml-py). Silently unavailable otherwise."""
 
-
-def running_process_names() -> set[str]:
-    names = set()
-    for p in psutil.process_iter(["name"]):
+    def __init__(self) -> None:
+        self.handle = None
         try:
-            if p.info["name"]:
-                names.add(p.info["name"].lower())
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
-    return names
+            import pynvml
+
+            pynvml.nvmlInit()
+            self.nv = pynvml
+            self.handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+            log.info("pc: GPU %s", pynvml.nvmlDeviceGetName(self.handle))
+        except Exception:  # noqa: BLE001 - no NVIDIA GPU / driver / package
+            self.handle = None
+
+    def read(self) -> tuple[float | None, float | None]:
+        if not self.handle:
+            return None, None
+        try:
+            util = self.nv.nvmlDeviceGetUtilizationRates(self.handle).gpu
+            temp = self.nv.nvmlDeviceGetTemperature(self.handle, self.nv.NVML_TEMPERATURE_GPU)
+            return float(util), float(temp)
+        except Exception:  # noqa: BLE001
+            return None, None
 
 
 async def run(state: HubState, cfg: dict) -> None:
+    interval = PERF.get(cfg.get("_perf", "eco"), PERF["eco"])["stats"]
+    gpu = _Gpu() if cfg.get("gpu", True) else None
     psutil.cpu_percent(None)  # prime
-    last_net = psutil.net_io_counters()
-    last_t = time.time()
-    gpu_ok = cfg.get("gpu", True)
-    tick = 0
+    last_net, last_t = psutil.net_io_counters(), time.time()
     while True:
-        await asyncio.sleep(2)
-        tick += 1
+        await asyncio.sleep(interval)
         now = time.time()
         net = psutil.net_io_counters()
         dt = max(0.1, now - last_t)
-        pc = {
+        g_util, g_temp = gpu.read() if gpu else (None, None)
+        state.pc = {
             "cpu": psutil.cpu_percent(None),
             "ram": psutil.virtual_memory().percent,
-            "net_down": (net.bytes_recv - last_net.bytes_recv) / dt,
-            "net_up": (net.bytes_sent - last_net.bytes_sent) / dt,
-            "gpu": state.pc.get("gpu"),
-            "gpu_temp": state.pc.get("gpu_temp"),
+            "net_down": max(0.0, (net.bytes_recv - last_net.bytes_recv) / dt),
+            "net_up": max(0.0, (net.bytes_sent - last_net.bytes_sent) / dt),
+            "gpu": g_util,
+            "gpu_temp": g_temp,
         }
         last_net, last_t = net, now
-        if gpu_ok and tick % 3 == 1:
-            g = await asyncio.to_thread(_nvidia)
-            if g is None:
-                gpu_ok = False  # no NVIDIA GPU / driver - stop trying
-                pc["gpu"] = pc["gpu_temp"] = None
-            else:
-                pc["gpu"], pc["gpu_temp"] = g
-        state.pc = pc
-        if tick % 3 == 1:  # app status every ~6 s
-            names = await asyncio.to_thread(running_process_names)
-            apps = []
-            for a in cfg.get("apps", []):
-                match = str(a.get("match") or a.get("label", "")).lower()
-                apps.append({
-                    "label": a.get("label", match),
-                    "color": hex_to_rgb(a.get("color"), (200, 200, 200)),
-                    "running": bool(match) and any(match in n for n in names),
-                })
-            state.apps = apps
+        names = getattr(state, "proc_names", set())
+        apps = []
+        for a in cfg.get("apps", []):
+            match = str(a.get("match") or a.get("label", "")).lower().strip()
+            if not match:
+                continue
+            apps.append({"label": a.get("label") or match,
+                         "color": hex_to_rgb(a.get("color"), (200, 200, 200)),
+                         "running": any(match in n for n in names)})
+        state.apps = apps

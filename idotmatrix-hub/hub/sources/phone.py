@@ -123,7 +123,7 @@ async def run(state: HubState, cfg: dict) -> None:
     async def render(request):
         from .render_watch import update_render
 
-        update_render(state, await params(request), source="network")
+        update_render(state, await params(request), source="network")  # e.g. a render PC on your network
         return web.json_response({"ok": True})
 
     async def clear(request):
