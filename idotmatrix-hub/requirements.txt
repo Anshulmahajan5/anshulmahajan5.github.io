@@ -2,3 +2,11 @@ idotmatrix>=0.0.9
 pillow>=10.0
 aiohttp>=3.9
 slack_sdk>=3.27
+psutil>=5.9
+google-api-python-client>=2.100
+google-auth-oauthlib>=1.2
+google-auth-httplib2>=0.2
+# Windows only: "now playing" info from the system media controls
+winrt-runtime; sys_platform == "win32"
+winrt-Windows.Media.Control; sys_platform == "win32"
+winrt-Windows.Foundation; sys_platform == "win32"

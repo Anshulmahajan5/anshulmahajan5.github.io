@@ -1,8 +1,10 @@
-"""Shared state that sources write to and the display loop reads from."""
+"""Live data shared by sources, the screen director and the control panel."""
 
 from __future__ import annotations
 
 import asyncio
+import collections
+import logging
 import time
 from dataclasses import dataclass, field
 
@@ -11,11 +13,12 @@ Color = tuple[int, int, int]
 
 @dataclass
 class Alert:
-    source: str  # short header text, e.g. "MAIL", "DM", "@YOU", "WHATS"
-    icon: str  # icon name from render.ICONS
-    color: Color
+    kind: str  # "mail" | "slack" | "phone"
+    icon: str
+    color: Color | None  # None = use the card's theme color
     sender: str
-    message: str
+    text: str
+    badge: int = 0
     created: float = field(default_factory=time.time)
 
 
@@ -25,7 +28,7 @@ class Counter:
     count: int
     color: Color
     icon: str = "bell"
-    expires: float | None = None  # unix time; None = until changed
+    expires: float | None = None
 
 
 @dataclass
@@ -39,40 +42,39 @@ class Status:
 class HubState:
     def __init__(self) -> None:
         self.weather: dict | None = None
+        self.pc: dict = {}
+        self.apps: list[dict] = []
+        self.music: dict | None = None  # title, artist, position, duration, playing, updated
+        self.render: dict | None = None  # name, progress, eta, started, updated, source
         self.counters: dict[str, Counter] = {}
         self.statuses: dict[str, Status] = {}
-        self.alerts: asyncio.Queue[Alert] = asyncio.Queue()
+        self.notifications: collections.deque[dict] = collections.deque(maxlen=30)
+        self.alerts: collections.deque[Alert] = collections.deque(maxlen=50)
+        self.recent_alerts: collections.deque[dict] = collections.deque(maxlen=20)
+        self.calendar: dict = {"connected": False, "message": "Not connected"}
+        self.meetings: list[dict] = []  # today's + tomorrow's meetings (start/end datetimes)
+        self.alarm: dict = {"ringing": False}
+        self.device: dict = {"status": "starting", "address": ""}
+        self.screen: str = ""
+        self.frame_png: bytes = b""
+        self.forced: tuple[str, float] | None = None  # (screen, until)
         self.changed = asyncio.Event()
 
-    # ---- writers -------------------------------------------------------
     def poke(self) -> None:
         self.changed.set()
 
-    def set_weather(self, weather: dict) -> None:
-        self.weather = weather
-        self.poke()
-
-    def set_count(
-        self,
-        key: str,
-        label: str,
-        count: int,
-        color: Color,
-        icon: str = "bell",
-        ttl: float | None = None,
-    ) -> None:
+    # ---- counters / statuses -------------------------------------------
+    def set_count(self, key, label, count, color, icon="bell", ttl=None) -> None:
         if count <= 0:
             self.counters.pop(key, None)
         else:
-            self.counters[key] = Counter(
-                label, int(count), tuple(color), icon,
-                time.time() + ttl if ttl else None,
-            )
+            self.counters[key] = Counter(label, int(count), tuple(color), icon,
+                                         time.time() + ttl if ttl else None)
         self.poke()
 
-    def bump(self, key: str, label: str, color: Color, icon: str = "bell", ttl: float | None = None) -> None:
-        current = self.counters.get(key)
-        self.set_count(key, label, (current.count if current else 0) + 1, color, icon, ttl)
+    def bump(self, key, label, color, icon="bell", ttl=None) -> None:
+        cur = self.counters.get(key)
+        self.set_count(key, label, (cur.count if cur else 0) + 1, color, icon, ttl)
 
     def clear(self, key: str | None = None) -> None:
         if key is None:
@@ -81,34 +83,45 @@ class HubState:
             self.counters.pop(key, None)
         self.poke()
 
-    def set_status(self, key: str, label: str, value: str, color: Color, ttl: float | None = None) -> None:
+    def set_status(self, key, label, value, color, ttl=None) -> None:
         self.statuses[key] = Status(label, value, tuple(color), time.time() + ttl if ttl else None)
         self.poke()
 
-    def remove_status(self, key: str) -> None:
+    def remove_status(self, key) -> None:
         self.statuses.pop(key, None)
         self.poke()
 
-    def push_alert(self, alert: Alert) -> None:
-        self.alerts.put_nowait(alert)
-        self.poke()
-
-    # ---- readers -------------------------------------------------------
     def prune(self) -> None:
         now = time.time()
         for d in (self.counters, self.statuses):
             for k in [k for k, v in d.items() if v.expires and v.expires < now]:
                 del d[k]
 
-    def badges(self) -> list[tuple[str, Color, int]]:
+    def unread_rows(self) -> list[dict]:
         self.prune()
-        return [(c.icon, c.color, c.count) for c in self.counters.values()]
-
-    def summary_rows(self) -> list[dict]:
-        self.prune()
-        rows = [
-            {"label": c.label, "value": "99" if c.count > 99 else str(c.count), "color": c.color}
-            for c in self.counters.values()
-        ]
-        rows += [{"label": s.label, "value": s.value, "color": s.color} for s in self.statuses.values()]
+        rows = [{"key": k, "label": c.label, "value": "99" if c.count > 99 else str(c.count), "color": c.color}
+                for k, c in self.counters.items()]
+        rows += [{"key": k, "label": s.label, "value": s.value, "color": s.color} for k, s in self.statuses.items()]
         return rows
+
+    # ---- alerts ----------------------------------------------------------
+    def push_alert(self, alert: Alert) -> None:
+        self.alerts.append(alert)
+        self.recent_alerts.appendleft({"kind": alert.kind, "sender": alert.sender,
+                                       "text": alert.text, "time": alert.created})
+        self.poke()
+
+
+class UILogHandler(logging.Handler):
+    """Keeps the last few hundred log lines for the control panel."""
+
+    def __init__(self, maxlen: int = 300) -> None:
+        super().__init__()
+        self.lines: collections.deque[dict] = collections.deque(maxlen=maxlen)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            self.lines.append({"t": record.created, "level": record.levelname,
+                               "name": record.name, "msg": record.getMessage()})
+        except Exception:  # noqa: BLE001
+            pass

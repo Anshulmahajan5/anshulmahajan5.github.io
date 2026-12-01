@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixel Hub</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="logo"><span class="sq"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>PIXEL HUB</div>
+  <nav id="nav">
+    <button data-tab="dashboard" class="active">Dashboard</button>
+    <button data-tab="screens">Screens</button>
+    <button data-tab="calendar">Calendar &amp; Alarm</button>
+    <button data-tab="connections">Connections</button>
+    <button data-tab="settings">Settings</button>
+    <button data-tab="logs">Logs</button>
+  </nav>
+  <div class="status-pills">
+    <span class="pill" title="Frame connection"><span class="dot" id="p-dev"></span><span id="p-dev-t">Frame</span></span>
+    <span class="pill" title="Alarm"><span class="dot" id="p-alarm"></span><span id="p-alarm-t">Alarm off</span></span>
+  </div>
+</header>
+
+<main>
+  <div class="reminder">
+    <div class="big">⚡</div>
+    <div>
+      <b>Keep this computer on and awake, with Pixel Hub running.</b>
+      The frame is driven from this computer over Bluetooth, so keep the frame within about 10 m (30 ft) of it.
+      Your phone must be on the <b>same Wi-Fi network</b> as this computer to send notifications, and the computer
+      must be awake at alarm time for the wake-up alarm to go off.
+      <div class="chips">
+        <span class="pill"><span class="dot" id="r-awake"></span>Prevent sleep: <span id="r-awake-t">-</span></span>
+        <span class="pill"><span class="dot" id="r-dev"></span><span id="r-dev-t">Frame</span></span>
+        <span class="pill"><span class="dot" id="r-phone"></span>Phone server: <span id="r-phone-t">-</span></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== DASHBOARD ===================== -->
+  <section class="tab active" id="tab-dashboard">
+    <div class="dash">
+      <div class="card frame-panel">
+        <h3>On your frame now</h3>
+        <div class="led"><img id="frame" alt="frame preview"></div>
+        <div class="screen-name" id="screen-name">-</div>
+        <label class="f"><span>Brightness</span><input type="range" min="5" max="100" data-path="device.brightness" data-num></label>
+        <div class="controls">
+          <button class="btn" data-action="test_alert">Test alert</button>
+          <button class="btn" data-action="screen_on">Screen on</button>
+          <button class="btn" data-action="screen_off">Screen off</button>
+          <button class="btn" data-action="clear_unread">Clear unread</button>
+        </div>
+      </div>
+
+      <div class="card board">
+        <div class="board-top">
+          <div class="bt-time"><span class="t" id="d-time">--:--</span><span class="ap" id="d-ampm"></span>
+            <div class="d" id="d-date"></div></div>
+          <div class="vsep"></div>
+          <div class="bt-weather"><img class="px" id="d-wicon" alt=""><div>
+            <div class="tp" id="d-temp">--°</div><div class="cond" id="d-cond">No weather yet</div></div></div>
+          <span class="dot online" id="d-online"></span>
+        </div>
+
+        <div class="row glow" id="d-alarm" style="--c: var(--red)" hidden>
+          <img class="ic px" src="/api/icon/alarm.png?c=%23f03232" alt="">
+          <div><div class="t1">Alarm <span class="meta">• ringing</span></div><div class="t2" id="d-alarm-t"></div></div>
+          <div class="right"><button class="btn" data-action="snooze_alarm">Snooze</button>
+            <button class="btn primary" data-action="dismiss_alarm">Dismiss</button></div>
+        </div>
+        <div class="row glow" id="d-slack" style="--c: var(--purple)">
+          <img class="ic px" src="/api/icon/slack.png" alt="">
+          <div><div class="t1">Slack <span class="meta" id="d-slack-m"></span></div><div class="t2" id="d-slack-t">No new messages</div></div>
+          <div class="right"><span class="badge" id="d-slack-n" hidden>0</span></div>
+        </div>
+        <div class="row glow" id="d-mail" style="--c: var(--cyan)">
+          <img class="ic px" src="/api/icon/mail.png?c=%231e96f5" alt="">
+          <div><div class="t1">Mail <span class="meta" id="d-mail-m"></span></div><div class="t2" id="d-mail-t">No new mail</div></div>
+          <div class="right"><span class="num" id="d-mail-n" style="color:var(--yellow)"></span></div>
+        </div>
+        <div class="row glow" id="d-meet" style="--c: var(--green)">
+          <img class="ic px" src="/api/icon/calendar.png?c=%2328d75a" alt="">
+          <div><div class="t1">Meeting <span class="meta" id="d-meet-m"></span></div><div class="t2" id="d-meet-t">No upcoming meetings</div></div>
+          <div class="right"><div class="num" id="d-meet-n"></div><div class="pbar" style="--c: var(--green)"><i id="d-meet-b" style="width:0"></i></div></div>
+        </div>
+        <div class="row glow" id="d-music" style="--c: var(--pink)" hidden>
+          <img class="ic px" src="/api/icon/note.png?c=%23be46eb" alt="">
+          <div><div class="t1">Now playing <span class="meta" id="d-music-m"></span></div><div class="t2" id="d-music-t"></div></div>
+          <div class="right"><div class="num" id="d-music-n"></div><div class="pbar" style="--c: var(--pink)"><i id="d-music-b"></i></div></div>
+        </div>
+        <div class="row glow" id="d-render" style="--c: var(--orange)" hidden>
+          <img class="ic px" src="/api/icon/clapper.png?c=%23ff8c14" alt="">
+          <div><div class="t1">Rendering… <span class="meta" id="d-render-m"></span></div><div class="t2" id="d-render-t"></div></div>
+          <div class="right"><div class="num" id="d-render-n"></div><div class="pbar" style="--c: var(--orange)"><i id="d-render-b"></i></div></div>
+        </div>
+
+        <div class="board-bottom">
+          <div class="pcuse">
+            <img class="px" src="/api/icon/laptop.png?c=%233c96ff" alt="">
+            <div><div class="lbl">PC Usage</div><div class="big"><span id="d-cpu">--%</span><span class="spark" id="d-spark"></span></div></div>
+            <div class="net"><span id="d-down">↓ -</span><span id="d-up">↑ -</span></div>
+            <div class="sub"><span id="d-ram">RAM -</span><span id="d-gpu"></span></div>
+          </div>
+          <div class="apps-list" id="d-apps"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== SCREENS ===================== -->
+  <section class="tab" id="tab-screens">
+    <div class="grid2" style="margin-bottom:16px">
+      <div class="card">
+        <h3>What wins the screen</h3>
+        <p class="help">Top of the list has the highest priority. Untick something to never let it take over the frame.
+          Example: music playing beats render progress, a new mail beats both.</p>
+        <ul class="prio" id="prio"></ul>
+      </div>
+      <div class="card" id="timing-form"><h3>Timing &amp; look</h3></div>
+    </div>
+    <div class="card">
+      <h3>Screens</h3>
+      <p class="help">These are the real 32×32 pixel images your frame shows (sample data). Turn screens on/off,
+        change their accent color, or send one to the frame for 15 seconds.</p>
+      <div class="gallery" id="gallery"></div>
+    </div>
+  </section>
+
+  <!-- ===================== CALENDAR ===================== -->
+  <section class="tab" id="tab-calendar">
+    <div class="grid2">
+      <div class="stack">
+        <div class="card" id="alarm-card">
+          <h3>Wake-up alarm</h3>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+            <div>
+              <div class="help" style="margin:0">Alarm</div>
+              <div class="alarm-big" id="c-alarm">--:--</div>
+              <div id="c-msg" style="color:var(--soft)">-</div>
+            </div>
+            <div class="controls">
+              <button class="btn" data-action="check_calendar">Check now</button>
+              <button class="btn" data-action="test_alarm">Test alarm</button>
+              <button class="btn" data-action="snooze_alarm" id="c-snooze" hidden>Snooze</button>
+              <button class="btn primary" data-action="dismiss_alarm" id="c-dismiss" hidden>Dismiss</button>
+            </div>
+          </div>
+          <div class="kv" style="margin-top:14px">
+            <span>Planning for</span><span id="c-target">-</span>
+            <span>First meeting</span><span id="c-first">-</span>
+            <span>Last checked</span><span id="c-last">-</span>
+            <span>Next check</span><span id="c-next">-</span>
+          </div>
+        </div>
+        <div class="card" id="alarm-form"><h3>Alarm settings</h3></div>
+        <div class="card">
+          <h3>Upcoming meetings</h3>
+          <div id="c-meetings" class="help">-</div>
+          <h3 style="margin-top:16px">Check history</h3>
+          <ul class="history" id="c-history"></ul>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Connect Google Calendar</h3>
+        <p class="help">One-time setup, about 10 minutes. Google requires your own (free) "app" so Pixel Hub can read your
+          calendar. Pixel Hub only asks for <b>read-only</b> access, and your sign-in stays on this computer.</p>
+        <ol class="steps" id="g-steps">
+          <li><b>Create a Google Cloud project</b>
+            <p class="help">Open <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud → New project</a>,
+              name it <code>Pixel Hub</code>, click <i>Create</i>.</p></li>
+          <li><b>Turn on the Google Calendar API</b>
+            <p class="help">Open <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener">Calendar API</a>
+              (make sure your new project is selected at the top) and click <i>Enable</i>.</p></li>
+          <li><b>Set up the sign-in screen</b>
+            <p class="help">Open <a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener">Google Auth Platform</a> → <i>Get started</i>.
+              App name <code>Pixel Hub</code>, your email as support email, Audience <i>External</i>, your email as contact → <i>Create</i>.<br>
+              Then go to <i>Audience</i> and click <b>Publish app</b> (→ "In production"). Without this, Google signs you out every 7 days.</p></li>
+          <li><b>Create a "Desktop app" client</b>
+            <p class="help">Go to <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Clients</a> → <i>Create client</i> →
+              Application type <b>Desktop app</b> → <i>Create</i> → <b>Download JSON</b>.</p></li>
+          <li id="g-step-upload"><b>Upload the JSON file here</b>
+            <p class="help">The file is named like <code>client_secret_….json</code>.</p>
+            <input type="file" id="g-file" accept=".json,application/json"></li>
+          <li id="g-step-connect"><b>Sign in</b>
+            <p class="help">A Google page opens. You'll see <i>"Google hasn't verified this app"</i>. That's expected because it's your own
+              app: click <i>Advanced → Go to Pixel Hub</i>, then <i>Continue</i>.</p>
+            <div class="controls" style="justify-content:flex-start">
+              <button class="btn primary" id="g-connect">Connect Google Calendar</button>
+              <button class="btn danger" id="g-disconnect" hidden>Disconnect</button>
+            </div>
+            <p class="help" id="g-status" style="margin-top:8px"></p></li>
+          <li id="g-step-done"><b>Pick your alarm time</b>
+            <p class="help">Choose how long before your first meeting to wake up (left). Done!</p></li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== CONNECTIONS ===================== -->
+  <section class="tab" id="tab-connections">
+    <div class="grid2">
+      <div class="stack">
+        <div class="card">
+          <h3>Frame (Bluetooth)</h3>
+          <div class="kv"><span>Status</span><span id="f-status">-</span><span>Address</span><span id="f-addr">-</span></div>
+          <p class="help" style="margin-top:10px">Close the iDotMatrix phone app first, because the frame accepts one connection at a time.
+            Leave the address empty to connect to the first frame found.</p>
+          <label class="f"><span>Frame address</span><input data-path="device.address" placeholder="auto"></label>
+          <div class="controls" style="justify-content:flex-start"><button class="btn" id="f-scan">Scan for frames</button></div>
+          <div class="scan-results" id="f-results"></div>
+        </div>
+        <div class="card" id="weather-form"><h3>Weather</h3></div>
+        <div class="card" id="pc-form"><h3>PC usage &amp; app status</h3></div>
+        <div class="card" id="music-form"><h3>Music</h3></div>
+        <div class="card" id="render-form"><h3>Render status</h3></div>
+      </div>
+      <div class="stack">
+        <div class="card" id="mail-form"><h3>Email</h3></div>
+        <div class="card" id="phone-form"><h3>Phone notifications</h3></div>
+        <div class="card" id="slack-form"><h3>Slack</h3></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== SETTINGS ===================== -->
+  <section class="tab" id="tab-settings">
+    <div class="grid2">
+      <div class="card" id="system-form"><h3>This computer</h3></div>
+      <div class="card">
+        <h3>About your warranty</h3>
+        <p>Pixel Hub talks to the frame with the same Bluetooth commands as the official iDotMatrix app. Nothing is
+          installed on the frame, so its <b>original firmware and warranty are untouched</b>. To go back to normal,
+          quit Pixel Hub and open the iDotMatrix app.</p>
+        <h3 style="margin-top:18px">Where things are saved</h3>
+        <p class="help">Everything (settings, passwords, Google sign-in) is stored in the <code>data/</code> folder next to
+          the program, on this computer only.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== LOGS ===================== -->
+  <section class="tab" id="tab-logs">
+    <div class="card"><h3>Activity log</h3><div class="logs" id="logs"></div></div>
+  </section>
+</main>
+<div id="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,5 +1,5 @@
-# Your real config holds passwords/tokens - never commit it.
-config.toml
+# Settings, Google sign-in and tokens live here - never commit it.
+data/
 preview/
 __pycache__/
 .venv/

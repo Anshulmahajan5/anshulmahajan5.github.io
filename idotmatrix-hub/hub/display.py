@@ -1,9 +1,7 @@
-"""Talks to the iDotMatrix frame over Bluetooth (or writes previews to disk).
+"""Sends frames to the iDotMatrix over Bluetooth, keeping the connection alive.
 
-Only the official, documented-by-reverse-engineering BLE commands are used
-(the same ones the phone app sends). Nothing is flashed to the device, so the
-original firmware and warranty are untouched - power-cycling the frame and
-opening the iDotMatrix app returns it to normal.
+Only the same Bluetooth commands the official app uses are sent. Nothing is
+flashed to the device, so firmware and warranty are untouched.
 """
 
 from __future__ import annotations
@@ -14,160 +12,174 @@ import io
 import logging
 import os
 import tempfile
-from pathlib import Path
 
 from PIL import Image
+
+from .state import HubState
 
 log = logging.getLogger("hub.display")
 
 
-def _gif_bytes(frames: list[Image.Image], durations: list[int]) -> bytes:
-    buf = io.BytesIO()
-    frames[0].save(
-        buf,
-        format="GIF",
-        save_all=True,
-        append_images=frames[1:],
-        duration=durations,
-        loop=0,
-        optimize=True,
-        disposal=2,
-    )
-    return buf.getvalue()
-
-
-def _png_bytes(img: Image.Image) -> bytes:
+def png_bytes(img: Image.Image) -> bytes:
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=True)
     return buf.getvalue()
 
 
-class Display:
-    """Abstract display; see BleDisplay and PreviewDisplay."""
+async def scan(timeout: float = 8.0) -> list[dict]:
+    """Nearby iDotMatrix frames: [{address, name, rssi}]."""
+    from bleak import BleakScanner
 
-    def __init__(self) -> None:
-        self._last_digest: str | None = None
+    found = await BleakScanner.discover(timeout=timeout, return_adv=True)
+    out = []
+    for dev, adv in found.values():
+        name = adv.local_name or dev.name or ""
+        if name.startswith("IDM-"):
+            out.append({"address": dev.address, "name": name, "rssi": adv.rssi})
+    return sorted(out, key=lambda d: -(d["rssi"] or -999))
+
+
+class Display:
+    def __init__(self, state: HubState) -> None:
+        self.state = state
+        self._last: str | None = None
         self._lock = asyncio.Lock()
 
-    async def start(self) -> None: ...
-
+    async def run(self) -> None: ...
     async def stop(self) -> None: ...
-
     async def set_brightness(self, percent: int) -> None: ...
+    async def power(self, on: bool) -> None: ...
+    def set_address(self, address: str) -> None: ...
 
-    async def show_image(self, img: Image.Image) -> None:
-        data = _png_bytes(img)
-        await self._maybe_send("png", data)
-
-    async def show_animation(self, frames: list[Image.Image], durations: list[int]) -> None:
-        data = _gif_bytes(frames, durations)
-        await self._maybe_send("gif", data)
-
-    async def _maybe_send(self, kind: str, data: bytes) -> None:
+    async def show(self, img: Image.Image) -> None:
+        data = png_bytes(img)
+        self.state.frame_png = data
         digest = hashlib.sha1(data).hexdigest()
-        if digest == self._last_digest:
-            return  # identical to what's already on screen - save Bluetooth traffic
+        if digest == self._last:
+            return
         async with self._lock:
-            ok = await self._send(kind, data)
-        self._last_digest = digest if ok else None
+            ok = await self._send(data)
+        self._last = digest if ok else None
 
-    async def _send(self, kind: str, data: bytes) -> bool:
-        raise NotImplementedError
+    async def _send(self, data: bytes) -> bool:
+        return True
 
 
 class PreviewDisplay(Display):
-    """Writes what would be shown to ./preview/ (no device needed)."""
+    """No hardware: frames are only shown in the control panel."""
 
-    def __init__(self, folder: str = "preview") -> None:
-        super().__init__()
-        self.folder = Path(folder)
-        self.folder.mkdir(parents=True, exist_ok=True)
-        self.counter = 0
-
-    async def _send(self, kind: str, data: bytes) -> bool:
-        self.counter += 1
-        path = self.folder / f"{self.counter:04d}.{kind}"
-        path.write_bytes(data)
-        (self.folder / f"current.{kind}").write_bytes(data)
-        log.info("preview: wrote %s (%d bytes)", path, len(data))
-        return True
-
-    async def set_brightness(self, percent: int) -> None:
-        log.info("preview: brightness %d%%", percent)
+    async def run(self) -> None:
+        self.state.device = {"status": "preview", "address": "", "message": "Preview mode (no frame)"}
 
 
 class BleDisplay(Display):
-    """Real iDotMatrix frame via the `idotmatrix` Python library."""
+    def __init__(self, state: HubState, address: str = "") -> None:
+        super().__init__(state)
+        self.address = address
+        self.conn = None
+        self.connected = False
+        self._image_mode = False
+        self._tmp = os.path.join(tempfile.mkdtemp(prefix="pixelhub-"), "frame.png")
+        self._brightness: int | None = None
+        self._last_error = ""
 
-    def __init__(self, address: str | None, size: int = 32) -> None:
-        super().__init__()
-        self.address = address or None
-        self.size = size
-        self._tmpdir = tempfile.mkdtemp(prefix="idm-hub-")
+    def _status(self, status: str, message: str = "") -> None:
+        self.state.device = {"status": status, "address": self.address or "", "message": message}
+        self.state.poke()
 
-    async def start(self) -> None:
+    def set_address(self, address: str) -> None:
+        if address != self.address:
+            self.address = address
+            self.connected = False
+            if self.conn:
+                self.conn.address = address or None
+                self.conn.client = None
+
+    async def run(self) -> None:
+        """Connect, and reconnect whenever the link drops."""
         from idotmatrix import ConnectionManager
 
         self.conn = ConnectionManager()
-        if self.address:
-            log.info("connecting to %s ...", self.address)
-            await self.conn.connectByAddress(self.address)
-        else:
-            log.info("scanning for an iDotMatrix device (name starts with IDM-) ...")
-            await self.conn.connectBySearch()
-            self.address = self.conn.address
-        if not self.address:
-            raise RuntimeError(
-                "No iDotMatrix device found. Is Bluetooth on, the frame powered, "
-                "and the phone app closed (the frame accepts one connection at a time)?"
-            )
-        log.info("connected to %s", self.address)
+        while True:
+            client = self.conn.client
+            if self.connected and client is not None and client.is_connected:
+                await asyncio.sleep(3)
+                continue
+            self.connected = False
+            self._image_mode = False
+            try:
+                if not self.address:
+                    self._status("searching", "Looking for a frame named IDM-...")
+                    frames = await scan()
+                    if not frames:
+                        self._status("not found", "No frame found. Is it on, nearby, and the phone app closed?")
+                        await asyncio.sleep(15)
+                        continue
+                    self.address = frames[0]["address"]
+                self._status("connecting", f"Connecting to {self.address}")
+                if self.conn.client is not None:  # drop a half-dead link first
+                    try:
+                        await self.conn.disconnect()
+                    except Exception:  # noqa: BLE001
+                        pass
+                self.conn.address = self.address
+                self.conn.client = None
+                await asyncio.wait_for(self.conn.connect(), timeout=20)
+                self.connected = True
+                self._last = None  # resend the current frame
+                self._last_error = ""
+                self._status("connected", f"Connected to {self.address}")
+                log.info("frame connected: %s", self.address)
+                if self._brightness:
+                    await self.set_brightness(self._brightness)
+            except Exception as exc:  # noqa: BLE001
+                msg = str(exc) or exc.__class__.__name__
+                self._status("disconnected", f"Can't connect: {msg}. Retrying...")
+                if msg != self._last_error:  # don't repeat the same warning every 10 s
+                    log.warning("frame connect failed: %s (will keep retrying)", msg)
+                    self._last_error = msg
+                await asyncio.sleep(10)
 
     async def stop(self) -> None:
         try:
-            await self.conn.disconnect()
+            if self.conn:
+                await self.conn.disconnect()
         except Exception:  # noqa: BLE001
             pass
 
     async def set_brightness(self, percent: int) -> None:
+        self._brightness = max(5, min(100, int(percent)))
+        if not self.connected:
+            return
         from idotmatrix import Common
 
-        percent = max(5, min(100, int(percent)))
         async with self._lock:
-            await Common().setBrightness(percent)
+            await Common().setBrightness(self._brightness)
 
-    async def _send(self, kind: str, data: bytes) -> bool:
-        from idotmatrix import Gif, Image as IdmImage
+    async def power(self, on: bool) -> None:
+        if not self.connected:
+            return
+        from idotmatrix import Common
 
-        path = os.path.join(self._tmpdir, f"frame.{kind}")
-        with open(path, "wb") as f:
+        async with self._lock:
+            await (Common().screenOn() if on else Common().screenOff())
+
+    async def _send(self, data: bytes) -> bool:
+        if not self.connected:
+            return False
+        from idotmatrix import Image as IdmImage
+
+        with open(self._tmp, "wb") as f:
             f.write(data)
-        for attempt in range(3):
-            try:
-                if kind == "png":
-                    await IdmImage().setMode(1)  # enter DIY/image mode
-                    result = await IdmImage().uploadUnprocessed(path)
-                else:
-                    result = await Gif().uploadUnprocessed(path)
-                if result is not False:
-                    log.debug("sent %s (%d bytes)", kind, len(data))
-                    return True
-                log.warning("upload failed (attempt %d), reconnecting", attempt + 1)
-            except Exception as exc:  # noqa: BLE001
-                log.warning("upload error (attempt %d): %s", attempt + 1, exc)
-            await self._reconnect()
-        log.error("giving up on this frame; will retry on the next update")
-        return False
-
-    async def _reconnect(self) -> None:
         try:
-            await self.conn.disconnect()
-        except Exception:  # noqa: BLE001
-            pass
-        # bleak can't always reuse a client after a drop - start fresh
-        self.conn.client = None
-        await asyncio.sleep(2)
-        try:
-            await self.conn.connect()
+            if not self._image_mode:
+                if await IdmImage().setMode(1) is False:
+                    raise RuntimeError("could not enter image mode")
+                self._image_mode = True
+            if await IdmImage().uploadUnprocessed(self._tmp) is False:
+                raise RuntimeError("upload failed")
+            return True
         except Exception as exc:  # noqa: BLE001
-            log.warning("reconnect failed: %s", exc)
+            log.warning("frame upload failed (%s) - reconnecting", exc)
+            self.connected = False
+            return False

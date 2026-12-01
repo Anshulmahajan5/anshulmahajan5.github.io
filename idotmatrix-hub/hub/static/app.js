@@ -1,0 +1,656 @@
+"use strict";
+/* Pixel Hub control panel. Talks to the local Python app on 127.0.0.1. */
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+let META = null, CFG = null, ST = null, logSince = 0, cpuHist = [], saveTimer = null;
+
+// ------------------------------------------------------------------ api
+async function api(path, body) {
+  const opt = body === undefined ? {} : {
+    method: "POST",
+    headers: { "Content-Type": typeof body === "string" ? "text/plain" : "application/json" },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  };
+  const r = await fetch(path, opt);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+function toast(msg, err = false) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.className = "show" + (err ? " err" : "");
+  clearTimeout(t._h);
+  t._h = setTimeout(() => (t.className = ""), 2200);
+}
+async function act(action, extra = {}) {
+  try {
+    const r = await api("/api/action", { action, ...extra });
+    if (r.ok === false) throw new Error(r.error);
+    return r;
+  } catch (e) { toast(e.message, true); }
+}
+
+// ------------------------------------------------------------------ config binding
+const getPath = (o, p) => p.split(".").reduce((a, k) => (a == null ? undefined : a[k]), o);
+function setPath(o, p, v) {
+  const ks = p.split(".");
+  let a = o;
+  ks.slice(0, -1).forEach((k) => { if (a[k] == null) a[k] = {}; a = a[k]; });
+  a[ks[ks.length - 1]] = v;
+}
+function scheduleSave(msg = "Saved") {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try { await api("/api/config", CFG); toast(msg); refreshGallery(); }
+    catch (e) { toast("Could not save: " + e.message, true); }
+  }, 350);
+}
+function readInput(el) {
+  if (el.type === "checkbox") return el.checked;
+  if (el.dataset.list !== undefined) return el.value.split(",").map((s) => s.trim()).filter(Boolean);
+  if (el.dataset.num !== undefined) {
+    if (el.value === "" && el.dataset.nullable !== undefined) return null;
+    const n = Number(el.value);
+    return Number.isFinite(n) ? n : 0;
+  }
+  return el.value;
+}
+function writeInput(el, v) {
+  if (el.type === "checkbox") el.checked = !!v;
+  else if (Array.isArray(v)) el.value = v.join(", ");
+  else el.value = v ?? "";
+}
+function bindAll(root = document) {
+  $$("[data-path]", root).forEach((el) => {
+    if (el._bound) return;
+    el._bound = true;
+    const path = el.dataset.path;
+    let v = getPath(CFG, path);
+    if (v === undefined && el.dataset.default !== undefined) v = el.dataset.default;
+    writeInput(el, v);
+    const ev = el.type === "range" ? "change" : (el.tagName === "SELECT" || el.type === "checkbox" || el.type === "color") ? "change" : "input";
+    el.addEventListener(ev, () => {
+      setPath(CFG, path, readInput(el));
+      scheduleSave();
+      if (el.dataset.rerender) RERENDER[el.dataset.rerender]?.();
+    });
+  });
+}
+
+// ------------------------------------------------------------------ form builders
+function field(path, label, type = "text", o = {}) {
+  const help = o.help ? `<small>${o.help}</small>` : "";
+  const extra = (o.rerender ? ` data-rerender="${o.rerender}"` : "");
+  let input;
+  switch (type) {
+    case "bool":
+      input = `<span class="switch"><input type="checkbox" data-path="${path}"${extra}><b></b></span>`;
+      break;
+    case "num":
+      input = `<input type="number" data-path="${path}" data-num ${o.nullable ? "data-nullable" : ""}
+        ${o.min != null ? `min="${o.min}"` : ""} ${o.max != null ? `max="${o.max}"` : ""} step="${o.step || 1}" placeholder="${o.placeholder || ""}"${extra}>`;
+      break;
+    case "select":
+      input = `<select data-path="${path}" ${o.num ? "data-num" : ""}${extra}>${o.options.map(([v, l]) =>
+        `<option value="${esc(v)}">${esc(l)}</option>`).join("")}</select>`;
+      break;
+    case "list":
+      input = `<input data-path="${path}" data-list placeholder="${esc(o.placeholder || "comma, separated")}"${extra}>`;
+      break;
+    case "password":
+      input = `<input type="password" data-path="${path}" autocomplete="off" placeholder="${esc(o.placeholder || "")}"${extra}>`;
+      break;
+    default:
+      input = `<input type="${type}" data-path="${path}" placeholder="${esc(o.placeholder || "")}"${extra}>`;
+  }
+  return `<label class="f${o.wide ? " wide" : ""}"><span>${label}${help}</span>${input}</label>`;
+}
+function fillForm(id, html) {
+  const el = $(id);
+  const h3 = el.querySelector("h3");
+  el.innerHTML = "";
+  if (h3) el.appendChild(h3);
+  el.insertAdjacentHTML("beforeend", html);
+  bindAll(el);
+}
+
+// ------------------------------------------------------------------ tabs
+function showTab(name) {
+  $$("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+  $$("section.tab").forEach((s) => s.classList.toggle("active", s.id === "tab-" + name));
+  history.replaceState(null, "", "#" + name);
+  if (name === "screens") refreshGallery();
+}
+
+// ------------------------------------------------------------------ formatting
+const pad = (n) => String(n).padStart(2, "0");
+function fmtClock(d, h24 = CFG?.device?.hour24) {
+  if (h24) return [`${pad(d.getHours())}:${pad(d.getMinutes())}`, ""];
+  return [`${d.getHours() % 12 || 12}:${pad(d.getMinutes())}`, d.getHours() < 12 ? "AM" : "PM"];
+}
+const fmtTime = (iso) => { if (!iso) return "-"; const [t, ap] = fmtClock(new Date(iso)); return `${t} ${ap}`.trim(); };
+function fmtDateTime(iso) {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  return d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) + ", " + fmtTime(iso);
+}
+function mmss(s) {
+  s = Math.max(0, Math.floor(s));
+  if (s >= 3600) return `${Math.floor(s / 3600)}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`;
+  return `${Math.floor(s / 60)}:${pad(s % 60)}`;
+}
+function ago(t) {
+  const m = Math.floor((Date.now() / 1000 - t) / 60);
+  if (m < 1) return "now";
+  if (m < 60) return m + "m";
+  return Math.floor(m / 60) + "h";
+}
+function rate(b) {
+  if (b >= 1e6) return (b / 1e6).toFixed(1) + " MB/s";
+  if (b >= 1e3) return Math.round(b / 1e3) + " KB/s";
+  return Math.round(b || 0) + " B/s";
+}
+function weatherIcon(code, day) {
+  if (code == null) return "cloud";
+  if (code === 0) return day ? "sun" : "moon";
+  if (code === 1 || code === 2) return day ? "partly" : "moon";
+  if (code === 3) return "cloud";
+  if (code === 45 || code === 48) return "fog";
+  if ([71, 73, 75, 77, 85, 86].includes(code)) return "snow";
+  if (code >= 95) return "storm";
+  if (code >= 51 && code <= 82) return "rain";
+  return "cloud";
+}
+const WEATHER_WORD = { sun: "Clear", moon: "Clear night", partly: "Partly Cloudy", cloud: "Cloudy",
+  fog: "Fog", snow: "Snow", storm: "Thunderstorm", rain: "Rain" };
+
+// ------------------------------------------------------------------ dashboard
+function setDot(el, kind) { el.className = "dot" + (kind ? " " + kind : ""); }
+
+function renderDashboard() {
+  const now = new Date(ST.now);
+  const [t, ap] = fmtClock(now);
+  $("#d-time").textContent = t;
+  $("#d-ampm").textContent = ap;
+  $("#d-date").textContent = now.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  setDot($("#d-online"), ["connected", "preview"].includes(ST.device.status) ? "ok" : "bad");
+
+  const w = ST.weather;
+  if (w && w.temp != null) {
+    const ic = weatherIcon(w.code, w.is_day);
+    const src = `/api/icon/${ic}.png`;
+    if (!$("#d-wicon").src.endsWith(src)) $("#d-wicon").src = src;
+    $("#d-temp").textContent = `${Math.round(w.temp)}°${w.unit || "C"}`;
+    $("#d-cond").textContent = WEATHER_WORD[ic];
+  }
+
+  // alarm
+  $("#d-alarm").hidden = !ST.alarm.ringing;
+  if (ST.calendar.first) $("#d-alarm-t").textContent = `${ST.calendar.first.title} at ${fmtTime(ST.calendar.first.start)}`;
+
+  // slack
+  const sl = ST.recent_alerts.find((a) => a.kind === "slack");
+  const sn = ST.unread.filter((r) => r.key === "slack").reduce((a, r) => a + Number(r.value), 0);
+  $("#d-slack").classList.toggle("muted", !CFG.slack.enabled);
+  $("#d-slack-m").textContent = sl ? "• " + ago(sl.time) : (CFG.slack.enabled ? "" : "• off");
+  $("#d-slack-t").innerHTML = sl ? `<b style="color:#fff">${esc(sl.sender)}</b>&nbsp; ${esc(sl.text)}` : "No new messages";
+  $("#d-slack-n").hidden = !sn;
+  $("#d-slack-n").textContent = sn;
+
+  // mail
+  const ml = ST.recent_alerts.find((a) => a.kind === "mail");
+  const mn = ST.unread.filter((r) => (r.key || "").startsWith("mail")).reduce((a, r) => a + Number(r.value), 0);
+  $("#d-mail").classList.toggle("muted", !CFG.mail.enabled);
+  $("#d-mail-m").textContent = ml ? "• " + ago(ml.time) : (CFG.mail.enabled ? "" : "• off");
+  $("#d-mail-t").innerHTML = ml ? `<b style="color:#fff">${esc(ml.sender)}</b>&nbsp; ${esc(ml.text)}` : "No new mail";
+  $("#d-mail-n").textContent = mn ? `${mn} unread` : "";
+
+  // meeting
+  const next = ST.meetings.find((m) => new Date(m.end) > now);
+  $("#d-meet").classList.toggle("muted", !CFG.calendar.enabled);
+  if (next) {
+    const until = (new Date(next.start) - now) / 1000;
+    $("#d-meet-m").textContent = until > 0 ? "• in " + mmss(until) : "• now";
+    $("#d-meet-t").textContent = next.title;
+    $("#d-meet-n").textContent = fmtTime(next.start);
+    $("#d-meet-b").style.width = Math.max(0, Math.min(100, 100 - until / 36)) + "%";
+  } else {
+    $("#d-meet-m").textContent = CFG.calendar.enabled ? "" : "• off";
+    $("#d-meet-t").textContent = "No upcoming meetings";
+    $("#d-meet-n").textContent = "";
+    $("#d-meet-b").style.width = "0";
+  }
+
+  // music
+  const mu = ST.music;
+  $("#d-music").hidden = !mu;
+  if (mu) {
+    $("#d-music-t").textContent = mu.title + (mu.artist ? " - " + mu.artist : "");
+    $("#d-music-n").textContent = mu.duration ? `${mmss(mu.position)} / ${mmss(mu.duration)}` : "";
+    $("#d-music-b").style.width = mu.duration ? (100 * mu.position / mu.duration) + "%" : "0";
+    $("#d-music-m").textContent = mu.playing ? "" : "• paused";
+  }
+
+  // render
+  const re = ST.render;
+  $("#d-render").hidden = !re;
+  if (re) {
+    $("#d-render-t").textContent = re.name + (re.source === "process" ? " (detected)" : "");
+    $("#d-render-n").textContent = re.progress != null ? Math.round(re.progress * 100) + "%" : "…";
+    $("#d-render-m").textContent = re.eta ? "• ETA " + mmss(re.eta) : "• " + mmss(Date.now() / 1000 - re.started);
+    $("#d-render-b").style.width = re.progress != null ? re.progress * 100 + "%" : "100%";
+  }
+
+  // pc
+  const pc = ST.pc || {};
+  if (pc.cpu != null) {
+    cpuHist.push(pc.cpu);
+    cpuHist = cpuHist.slice(-8);
+    $("#d-cpu").textContent = Math.round(pc.cpu) + "%";
+    $("#d-spark").innerHTML = cpuHist.map((v) => `<i style="height:${Math.max(6, v)}%"></i>`).join("");
+    $("#d-down").textContent = "↓ " + rate(pc.net_down);
+    $("#d-up").textContent = "↑ " + rate(pc.net_up);
+    $("#d-ram").textContent = `RAM ${Math.round(pc.ram)}%`;
+    $("#d-gpu").textContent = pc.gpu != null ? `GPU ${Math.round(pc.gpu)}%` + (pc.gpu_temp != null ? ` · ${Math.round(pc.gpu_temp)}°C` : "") : "";
+  }
+  $("#d-apps").innerHTML = (ST.apps || []).map((a) =>
+    `<div class="a"><span><span class="sw" style="background:${a.color}"></span>${esc(a.label)}</span>
+      <span class="dot ${a.running ? "ok" : ""}"></span></div>`).join("") ||
+    `<div class="help">Add apps to watch in Connections → PC usage.</div>`;
+
+  $("#screen-name").textContent = (ST.screen || "-").replace("_", " + ").toUpperCase();
+}
+
+function renderStatus() {
+  const dev = ST.device || {};
+  const dk = { connected: "ok", preview: "ok", searching: "warn", connecting: "warn" }[dev.status] || "bad";
+  setDot($("#p-dev"), dk); setDot($("#r-dev"), dk);
+  const label = dev.status === "connected" ? "Frame connected" : dev.status === "preview" ? "Preview mode" : `Frame ${dev.status || "?"}`;
+  $("#p-dev-t").textContent = label; $("#r-dev-t").textContent = label;
+  $("#f-status").textContent = dev.message || dev.status;
+  $("#f-addr").textContent = dev.address || "-";
+
+  const c = ST.calendar;
+  if (ST.alarm.ringing) { setDot($("#p-alarm"), "bad"); $("#p-alarm-t").textContent = "Alarm ringing!"; }
+  else if (c.alarm_at) { setDot($("#p-alarm"), "ok"); $("#p-alarm-t").textContent = "Alarm " + fmtTime(c.alarm_at); }
+  else { setDot($("#p-alarm"), ""); $("#p-alarm-t").textContent = "Alarm off"; }
+
+  setDot($("#r-awake"), ST.keep_awake === "on" ? "ok" : "warn");
+  $("#r-awake-t").textContent = ST.keep_awake;
+  const ph = ST.sources.phone;
+  setDot($("#r-phone"), ph ? "ok" : "");
+  $("#r-phone-t").textContent = ph ? `${META.lan_ip}:${CFG.phone.port}` : "off";
+}
+
+// ------------------------------------------------------------------ calendar tab
+function renderCalendar() {
+  const c = ST.calendar;
+  $("#c-alarm").textContent = c.alarm_at ? fmtTime(c.alarm_at) : "OFF";
+  $("#c-alarm").classList.toggle("off", !c.alarm_at);
+  $("#c-msg").textContent = c.error ? "⚠ " + c.error : (c.message || "-");
+  $("#c-target").textContent = c.target ? new Date(c.target + "T12:00").toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }) : "-";
+  $("#c-first").textContent = c.first ? `${c.first.title} at ${fmtTime(c.first.start)}` : "None";
+  $("#c-last").textContent = c.last_check ? fmtDateTime(c.last_check) : "-";
+  $("#c-next").textContent = c.next_check ? fmtDateTime(c.next_check) : "-";
+  $("#c-snooze").hidden = $("#c-dismiss").hidden = !ST.alarm.ringing;
+  $("#alarm-card").classList.toggle("ringing", !!ST.alarm.ringing);
+  $("#c-history").innerHTML = (c.history || []).map((h) => `<li>${esc(h)}</li>`).join("") || "<li>No checks yet</li>";
+  $("#c-meetings").innerHTML = ST.meetings.length ? ST.meetings.map((m) =>
+    `<div>${fmtDateTime(m.start)} · <b>${esc(m.title)}</b></div>`).join("") : "No upcoming meetings found.";
+
+  const steps = $$("#g-steps li");
+  steps.slice(0, 5).forEach((li) => li.classList.toggle("done", !!c.has_client));
+  steps[5].classList.toggle("done", !!c.connected);
+  steps[6].classList.toggle("done", !!c.connected && CFG.calendar.enabled);
+  $("#g-connect").disabled = !c.has_client || c.connecting;
+  $("#g-connect").textContent = c.connected ? "Reconnect" : (c.connecting ? "Waiting for Google…" : "Connect Google Calendar");
+  $("#g-disconnect").hidden = !c.connected;
+  $("#g-status").innerHTML = c.connected
+    ? `✅ Connected${c.account ? " as <b>" + esc(c.account) + "</b>" : ""}.${CFG.calendar.enabled ? "" : " Turn on <i>Use Google Calendar</i> in Alarm settings."}`
+    : (c.connecting ? "A Google sign-in tab should have opened in your browser." : "");
+}
+
+// ------------------------------------------------------------------ screens tab
+const SCREEN_TOGGLE = {
+  clock: "display.idle_screens.clock", weather_pc: "display.idle_screens.weather_pc", pc: "display.idle_screens.pc",
+  apps: "display.idle_screens.apps", notifications: "display.idle_screens.notifications", unread: "display.idle_screens.unread",
+  music: "music.enabled", mail: "mail.enabled", slack: "slack.enabled", phone: "phone.enabled",
+  meeting: "calendar.enabled", render: "render.enabled", alarm: "calendar.alarm_enabled",
+};
+function buildGallery() {
+  $("#gallery").innerHTML = META.screens.map((s) => `
+    <div class="tile" data-screen="${s.id}">
+      <div class="pv"><img class="px" data-src="/api/screen/${s.id}.png" alt=""></div>
+      <div class="hd"><b>${esc(s.label)}</b>
+        <span class="switch"><input type="checkbox" data-path="${SCREEN_TOGGLE[s.id]}" data-rerender="tiles"><b></b></span></div>
+      <div class="desc">${esc(s.desc)}</div>
+      <div class="ft"><input type="color" data-path="display.colors.${s.id}" data-default="${META.default_colors[s.id] || "#cccccc"}">
+        <button class="btn small" data-show="${s.id}">Show on frame</button></div>
+    </div>`).join("");
+  bindAll($("#gallery"));
+  $$("[data-show]").forEach((b) => b.addEventListener("click", () => {
+    act("show", { screen: b.dataset.show }); toast("Showing on the frame for 15 s");
+  }));
+  RERENDER.tiles();
+}
+function refreshGallery() {
+  const t = Date.now();
+  $$("#gallery img[data-src]").forEach((img) => (img.src = img.dataset.src + "?t=" + t));
+}
+function buildPriority() {
+  const pr = CFG.display.priority;
+  $("#prio").innerHTML = pr.map((p, i) => `
+    <li class="${p.on ? "" : "off"}"><span class="n">${i + 1}</span>
+      <span class="switch"><input type="checkbox" ${p.on ? "checked" : ""} data-i="${i}"><b></b></span>
+      <span class="l">${esc(META.priority_labels[p.id] || p.id)}</span>
+      <button class="btn small" data-up="${i}" ${i === 0 ? "disabled" : ""}>↑</button>
+      <button class="btn small" data-down="${i}" ${i === pr.length - 1 ? "disabled" : ""}>↓</button></li>`).join("");
+  $$("#prio input").forEach((el) => el.addEventListener("change", () => { pr[+el.dataset.i].on = el.checked; scheduleSave(); buildPriority(); }));
+  const move = (i, j) => { [pr[i], pr[j]] = [pr[j], pr[i]]; scheduleSave(); buildPriority(); };
+  $$("[data-up]").forEach((b) => b.addEventListener("click", () => move(+b.dataset.up, +b.dataset.up - 1)));
+  $$("[data-down]").forEach((b) => b.addEventListener("click", () => move(+b.dataset.down, +b.dataset.down + 1)));
+}
+
+// ------------------------------------------------------------------ list editors
+const MAIL_HOSTS = [["imap.gmail.com", "Gmail"], ["outlook.office365.com", "Outlook / Hotmail"],
+  ["imap.mail.yahoo.com", "Yahoo"], ["imap.mail.me.com", "iCloud"], ["imap.zoho.in", "Zoho (India)"], ["imap.zoho.com", "Zoho"]];
+function buildMailAccounts() {
+  const accts = CFG.mail.accounts;
+  $("#mail-accounts").innerHTML = `<div class="listrow mail hdr"><span>Label</span><span>Provider</span><span>Server</span><span>Email</span><span>App password</span><span>Color</span><span></span></div>` +
+    accts.map((a, i) => `<div class="listrow mail">
+      <input data-path="mail.accounts.${i}.label" placeholder="MAIL">
+      <select data-preset="${i}"><option value="">Other…</option>${MAIL_HOSTS.map(([h, l]) => `<option value="${h}" ${a.host === h ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <input data-path="mail.accounts.${i}.host" placeholder="imap.example.com">
+      <input data-path="mail.accounts.${i}.username" placeholder="you@gmail.com">
+      <input type="password" data-path="mail.accounts.${i}.password" placeholder="app password" autocomplete="off">
+      <input type="color" data-path="mail.accounts.${i}.color">
+      <button class="btn small danger" data-del-mail="${i}" title="Remove">✕</button></div>`).join("") +
+    (accts.length ? "" : `<p class="help">No accounts yet.</p>`);
+  bindAll($("#mail-accounts"));
+  $$("[data-preset]").forEach((s) => s.addEventListener("change", () => {
+    const i = +s.dataset.preset;
+    if (s.value) { accts[i].host = s.value; accts[i].port = 993; scheduleSave(); buildMailAccounts(); }
+  }));
+  $$("[data-del-mail]").forEach((b) => b.addEventListener("click", () => {
+    accts.splice(+b.dataset.delMail, 1); scheduleSave(); buildMailAccounts();
+  }));
+}
+function buildApps() {
+  const apps = CFG.pc.apps;
+  $("#app-list").innerHTML = `<div class="listrow app hdr"><span>Show as</span><span>Process name contains</span><span>Color</span><span></span></div>` +
+    apps.map((a, i) => `<div class="listrow app">
+      <input data-path="pc.apps.${i}.label" placeholder="Spotify">
+      <input data-path="pc.apps.${i}.match" placeholder="spotify">
+      <input type="color" data-path="pc.apps.${i}.color">
+      <button class="btn small danger" data-del-app="${i}">✕</button></div>`).join("");
+  bindAll($("#app-list"));
+  $$("[data-del-app]").forEach((b) => b.addEventListener("click", () => {
+    apps.splice(+b.dataset.delApp, 1); scheduleSave(); buildApps();
+  }));
+}
+const RERENDER = {
+  tiles() {
+    $$("#gallery .tile").forEach((t) => {
+      const on = !!getPath(CFG, SCREEN_TOGGLE[t.dataset.screen]);
+      t.classList.toggle("off", !on);
+    });
+  },
+};
+
+// ------------------------------------------------------------------ static forms
+const SLACK_MANIFEST = `display_information:
+  name: LED Frame Hub
+oauth_config:
+  scopes:
+    user:
+      - im:history
+      - mpim:history
+      - channels:history
+      - groups:history
+      - users:read
+settings:
+  event_subscriptions:
+    user_events:
+      - message.im
+      - message.mpim
+      - message.channels
+      - message.groups
+  socket_mode_enabled: true
+  token_rotation_enabled: false`;
+
+function copyBtn(text) {
+  return `<button class="btn small" data-copy="${esc(text)}">Copy</button>`;
+}
+
+function buildForms() {
+  fillForm("#timing-form", [
+    field("device.hour24", "24-hour clock", "bool", { rerender: "tiles" }),
+    field("display.idle_seconds", "Idle screen time", "num", { min: 3, max: 120, help: "Seconds per idle screen (clock, weather…)" }),
+    field("display.alert_seconds", "Alert time", "num", { min: 5, max: 120, help: "Seconds a new mail / message stays up" }),
+    field("display.meeting_window_minutes", "Meeting countdown starts", "select", { num: true, options: [[5, "5 min before"], [10, "10 min before"], [15, "15 min before"], [30, "30 min before"], [60, "1 hour before"]] }),
+    field("display.refresh_seconds", "Refresh every", "select", { num: true, options: [[1, "1 second"], [2, "2 seconds"], [3, "3 seconds"], [5, "5 seconds"]], help: "Faster = smoother countdowns, more Bluetooth traffic" }),
+    field("display.quiet.enabled", "Quiet hours", "bool", { help: "Dim the frame at night" }),
+    field("display.quiet.start", "Quiet from", "time"),
+    field("display.quiet.end", "Quiet until", "time"),
+    field("display.quiet.brightness", "Quiet brightness", "num", { min: 5, max: 100 }),
+    field("display.quiet.alerts", "Show alerts during quiet hours", "bool"),
+  ].join(""));
+
+  fillForm("#alarm-form", [
+    field("calendar.enabled", "Use Google Calendar", "bool", { help: "Meeting countdown + wake-up alarm" }),
+    field("calendar.alarm_enabled", "Wake-up alarm", "bool"),
+    field("calendar.lead_minutes", "Wake me up", "select", { num: true, options: META.lead_options.map(([v, l]) => [v, l + " before"]), help: "…before my first meeting of the day" }),
+    field("calendar.check_time", "Plan tomorrow's alarm at", "time", { help: "Then re-checks hourly overnight" }),
+    field("calendar.close_window_minutes", "Check more often from", "select", { num: true, options: [[60, "1 hour before alarm"], [90, "1.5 hours before"], [120, "2 hours before"], [180, "3 hours before"]] }),
+    field("calendar.close_interval_minutes", "…checking every", "select", { num: true, options: [5, 6, 7, 8, 9, 10].map((m) => [m, m + " minutes"]) }),
+    field("calendar.ring_minutes", "Ring for", "select", { num: true, options: [[2, "2 minutes"], [5, "5 minutes"], [10, "10 minutes"], [15, "15 minutes"], [30, "30 minutes"]] }),
+    field("calendar.snooze_minutes", "Snooze length", "select", { num: true, options: [[5, "5 minutes"], [9, "9 minutes"], [10, "10 minutes"], [15, "15 minutes"]] }),
+    field("calendar.sound", "Play a sound on this computer", "bool"),
+    field("calendar.only_with_attendees", "Only meetings with other people", "bool", { help: "Ignore events you created just for yourself" }),
+    field("calendar.ignore_words", "Ignore events containing", "list", { placeholder: "focus time, lunch" }),
+    field("calendar.calendar_ids", "Calendars to check", "list", { placeholder: "primary", help: "'primary' = your main calendar. Add others by Calendar ID." }),
+  ].join(""));
+
+  fillForm("#weather-form", [
+    field("weather.enabled", "Show weather", "bool"),
+    field("weather.city", "City", "text", { placeholder: "Mumbai" }),
+    field("weather.latitude", "Latitude (optional)", "num", { nullable: true, step: "any", help: "Overrides city" }),
+    field("weather.longitude", "Longitude (optional)", "num", { nullable: true, step: "any" }),
+    field("weather.unit", "Unit", "select", { options: [["C", "°C"], ["F", "°F"]] }),
+    field("weather.refresh_minutes", "Refresh every (min)", "num", { min: 5, max: 120 }),
+  ].join("") + `<p class="help">Free weather from Open-Meteo. No account needed.</p>`);
+
+  fillForm("#pc-form", [
+    field("pc.enabled", "Show PC usage", "bool"),
+    field("pc.gpu", "Show NVIDIA GPU usage", "bool", { help: "Needs an NVIDIA card (uses nvidia-smi)" }),
+  ].join("") + `<h3 style="margin-top:14px">Apps to watch</h3><p class="help">A green dot shows when the app is running
+    (e.g. Teams, Chrome, Spotify, KeyShot).</p><div id="app-list"></div>
+    <button class="btn small" id="add-app" style="margin-top:8px">+ Add app</button>`);
+  buildApps();
+  $("#add-app").addEventListener("click", () => { CFG.pc.apps.push({ label: "", match: "", color: "#28d75a" }); buildApps(); });
+
+  const musicHelp = { win32: "Works with Spotify, YouTube in Chrome/Edge, and anything that shows in the Windows volume pop-up.",
+    darwin: "Works with Spotify and Apple Music. macOS will ask to allow control the first time, so click OK.",
+    linux: "Works with any MPRIS player. Install <code>playerctl</code>." }[META.platform] || "";
+  fillForm("#music-form", [
+    field("music.enabled", "Show what's playing", "bool"),
+    field("music.show_paused", "Also show when paused", "bool"),
+  ].join("") + `<p class="help">${musicHelp}</p>`);
+
+  fillForm("#render-form", [
+    field("render.enabled", "Show render status", "bool"),
+    field("render.watch_processes", "Detect render apps automatically", "bool", { help: "Spinning ring when a render app is using lots of CPU" }),
+    field("render.processes", "Render apps", "list"),
+    field("render.cpu_threshold", "CPU % that counts as rendering", "num", { min: 10, max: 100 }),
+  ].join("") + `<details><summary>Exact progress from Blender (recommended)</summary>
+    <p class="help">Download <a href="/extras/blender_pixelhub.py">blender_pixelhub.py</a>, then in Blender:
+      <i>Edit → Preferences → Add-ons → Install…</i> → pick the file → tick it. Renders now show real % and ETA.</p></details>
+    <details><summary>Any other app or script</summary>
+    <pre class="code">curl -X POST http://127.0.0.1:${CFG.system.ui_port}/api/render \\
+  -H "Content-Type: application/json" \\
+  -d '{"name":"KeyShot","progress":0.42,"eta":600}'
+# finished:
+  -d '{"name":"KeyShot","status":"done"}'</pre></details>`);
+
+  fillForm("#mail-form", [
+    field("mail.enabled", "Watch email", "bool"),
+    field("mail.poll_seconds", "Check every (seconds)", "num", { min: 20, max: 900 }),
+  ].join("") + `<div id="mail-accounts" style="margin-top:10px"></div>
+    <button class="btn small" id="add-mail" style="margin-top:8px">+ Add account</button>
+    <details><summary>Gmail: how to get an app password</summary><p class="help">
+      1. Turn on <a href="https://myaccount.google.com/signinoptions/two-step-verification" target="_blank" rel="noopener">2-Step Verification</a>.<br>
+      2. Open <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">App passwords</a>, name it <code>Pixel Hub</code>, and copy the 16-letter password.<br>
+      3. Paste it above (not your normal Google password). Pixel Hub only reads, and never marks mail as read.</p></details>`);
+  buildMailAccounts();
+  $("#add-mail").addEventListener("click", () => {
+    CFG.mail.accounts.push({ label: "MAIL", host: "imap.gmail.com", port: 993, username: "", password: "", color: "#1e96f5", folder: "INBOX" });
+    buildMailAccounts();
+  });
+
+  buildPhoneForm();
+
+  fillForm("#slack-form", [
+    field("slack.enabled", "Watch Slack", "bool"),
+    field("slack.user_token", "User token", "password", { placeholder: "xoxp-…" }),
+    field("slack.app_token", "App token", "password", { placeholder: "xapp-…" }),
+    field("slack.notify_dms", "Direct messages", "bool"),
+    field("slack.notify_mentions", "@mentions", "bool"),
+    field("slack.notify_here_channel", "@here / @channel", "bool"),
+    field("slack.keywords", "Keywords", "list", { placeholder: "urgent, prod down" }),
+    field("slack.muted_channel_ids", "Muted channel IDs", "list", { placeholder: "C0123…" }),
+    field("slack.clear_after_minutes", "Count as unread for (min)", "num", { min: 1, max: 600, help: "Or until you reply" }),
+  ].join("") + `<details><summary>Setup (5 minutes)</summary><p class="help">
+    1. Open <a href="https://api.slack.com/apps?new_app=1" target="_blank" rel="noopener">api.slack.com/apps</a> → <i>Create New App → From a manifest</i> → choose your workspace.<br>
+    2. Paste this manifest ${copyBtn(SLACK_MANIFEST)}</p><pre class="code">${esc(SLACK_MANIFEST)}</pre><p class="help">
+    3. <i>Basic Information → App-Level Tokens → Generate</i>, add scope <code>connections:write</code> → paste the <code>xapp-</code> token above.<br>
+    4. <i>Install App → Install to Workspace</i> → paste the <b>User OAuth Token</b> (<code>xoxp-</code>) above.<br>
+    Some company workspaces need an admin to approve the install.</p></details>`);
+
+  fillForm("#system-form", [
+    field("system.keep_awake", "Prevent this computer from sleeping", "bool", { help: "Needed for the alarm and live updates" }),
+    field("system.open_browser", "Open this control panel on start", "bool"),
+    field("system.ui_port", "Control panel port", "num", { min: 1024, max: 65535, help: "Takes effect after restart" }),
+  ].join(""));
+}
+
+function buildPhoneForm() {
+  const url = `http://${META.lan_ip}:${CFG.phone.port}/notify`;
+  fillForm("#phone-form", [
+    field("phone.enabled", "Receive phone notifications", "bool"),
+    field("phone.port", "Port", "num", { min: 1024, max: 65535 }),
+    field("phone.clear_after_minutes", "Count as unread for (min)", "num", { min: 1, max: 600 }),
+  ].join("") + `
+    <p class="help" style="margin-top:10px">Your phone sends notifications to this address (same Wi-Fi only):</p>
+    <div class="copybox"><input readonly value="${esc(url)}">${copyBtn(url)}</div>
+    <p class="help" style="margin-top:8px">Secret key (header <code>X-Hub-Key</code>):</p>
+    <div class="copybox"><input readonly value="${esc(CFG.phone.key)}">${copyBtn(CFG.phone.key)}
+      <button class="btn small" id="new-key">New key</button></div>
+    <details><summary>Android: forward notifications with MacroDroid (free)</summary><p class="help">
+      1. Install <b>MacroDroid</b> → <i>Add Macro</i>.<br>
+      2. <b>Trigger:</b> Notification → <i>Notification Received</i> → select apps (WhatsApp, Instagram, Teams…).<br>
+      3. <b>Action:</b> Connectivity → <i>HTTP Request</i>: method <b>POST</b>, URL above, add header <code>X-Hub-Key</code> = the key,
+         body type JSON:<br><code>{"app":"[app_name]","title":"[notification_title]","text":"[notification]"}</code><br>
+         (insert the bracketed values with MacroDroid's <i>…</i> magic-text button).<br>
+      4. Save, then send yourself a message to test.</p></details>
+    <details><summary>iPhone</summary><p class="help">iOS doesn't let apps read other apps' notifications, so full forwarding isn't
+      possible. Shortcuts → Automation → <i>Message</i> can forward iMessages with <i>Get Contents of URL</i> (POST, JSON body as above).
+      Mail and Slack work without the phone.</p></details>
+    <details><summary>Test from this computer</summary><pre class="code">curl -X POST ${esc(url)} -H "X-Hub-Key: ${esc(CFG.phone.key)}" \\
+  -H "Content-Type: application/json" -d '{"app":"WhatsApp","title":"Mom","text":"Call me"}'</pre></details>`);
+  $("#new-key").addEventListener("click", async () => {
+    if (!confirm("Make a new key? Your phone automation will need the new one.")) return;
+    await act("new_phone_key");
+    CFG = await api("/api/config");
+    buildPhoneForm();
+  });
+}
+
+// ------------------------------------------------------------------ logs
+function renderLogs() {
+  if (!ST.logs.length) return;
+  const box = $("#logs");
+  const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
+  box.insertAdjacentHTML("beforeend", ST.logs.map((l) => {
+    const d = new Date(l.t * 1000);
+    return `<div class="${l.level}">${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} ${esc(l.name.replace("hub.", ""))}: ${esc(l.msg)}</div>`;
+  }).join(""));
+  logSince = ST.logs[ST.logs.length - 1].t;
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+// ------------------------------------------------------------------ polling
+async function poll() {
+  try {
+    ST = await api("/api/state?log_since=" + logSince);
+    renderStatus();
+    renderDashboard();
+    renderCalendar();
+    renderLogs();
+    const img = new Image();
+    img.onload = () => { $("#frame").src = img.src; };
+    img.src = "/api/frame.png?t=" + Date.now();
+  } catch (e) {
+    $("#p-dev-t").textContent = "Pixel Hub not running";
+    setDot($("#p-dev"), "bad");
+  }
+}
+
+// ------------------------------------------------------------------ init
+async function init() {
+  [META, CFG] = await Promise.all([api("/api/meta"), api("/api/config")]);
+  CFG.display.colors = CFG.display.colors || {};
+  buildForms();
+  buildGallery();
+  buildPriority();
+  bindAll();
+
+  $$("#nav button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest("[data-action]");
+    if (a) { act(a.dataset.action).then((r) => r && toast("Done")); }
+    const c = e.target.closest("[data-copy]");
+    if (c) { navigator.clipboard.writeText(c.dataset.copy).then(() => toast("Copied")); }
+  });
+
+  $("#g-file").addEventListener("change", async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try { await api("/api/calendar/client", await f.text()); toast("Client file saved. Now click Connect."); }
+    catch (err) { toast(err.message, true); }
+    e.target.value = "";
+  });
+  $("#g-connect").addEventListener("click", async () => {
+    await api("/api/calendar/connect", {});
+    toast("Opening Google sign-in in your browser…");
+    if (!CFG.calendar.enabled) { CFG.calendar.enabled = true; bindRefresh("calendar.enabled"); scheduleSave(); }
+  });
+  $("#g-disconnect").addEventListener("click", async () => {
+    if (confirm("Disconnect Google Calendar?")) { await api("/api/calendar/disconnect", {}); toast("Disconnected"); }
+  });
+  $("#f-scan").addEventListener("click", async () => {
+    $("#f-results").innerHTML = `<p class="help">Scanning for 8 seconds…</p>`;
+    const r = await act("scan");
+    const devs = r?.devices || [];
+    $("#f-results").innerHTML = devs.length ? devs.map((d) => `<div class="d"><span><b>${esc(d.name)}</b>
+        <span class="help">${esc(d.address)} · signal ${d.rssi ?? "?"}</span></span>
+        <button class="btn small primary" data-use="${esc(d.address)}">Use this frame</button></div>`).join("")
+      : `<p class="help">${esc(r?.error || "No frames found. Turn the frame on, close the iDotMatrix app and try again.")}</p>`;
+    $$("[data-use]").forEach((b) => b.addEventListener("click", () => {
+      CFG.device.address = b.dataset.use; bindRefresh("device.address"); scheduleSave("Frame selected");
+    }));
+  });
+
+  showTab((location.hash || "#dashboard").slice(1));
+  poll();
+  setInterval(poll, 1000);
+  setInterval(() => { if ($("#tab-screens").classList.contains("active")) refreshGallery(); }, 4000);
+}
+function bindRefresh(path) {
+  $$(`[data-path="${path}"]`).forEach((el) => writeInput(el, getPath(CFG, path)));
+}
+init().catch((e) => { document.body.insertAdjacentHTML("afterbegin", `<p style="color:#f66;padding:20px">Could not load: ${esc(e.message)}</p>`); });

@@ -1,172 +1,87 @@
-"""Draws every screen as a 32x32 Pillow image (or a list of GIF frames)."""
+"""Pixel-art cards for a 32x32 LED frame.
+
+Every screen is a "card": a rounded 1-px border in the card's accent color, a
+header row (icon + time), a body, and often a progress bar along the bottom -
+the same language as the mockups, scaled down to 32x32 real pixels.
+"""
 
 from __future__ import annotations
 
+import math
+import time as _time
 from datetime import datetime
-from typing import Iterable
 
 from PIL import Image, ImageDraw
 
-from .font import GLYPH_H, draw_text, sanitize, text_width
+from .font import BIG_H, big_width, draw_big, draw_text, sanitize, text_width
 
 SIZE = 32
 BLACK = (0, 0, 0)
-WHITE = (255, 255, 255)
-GRAY = (90, 90, 90)
-DIM = (60, 60, 60)
+WHITE = (240, 240, 240)
+SOFT = (170, 170, 185)
+DIM = (80, 80, 95)
+TRACK = (35, 35, 45)
+GREEN = (40, 220, 90)
+RED = (235, 40, 50)
+
+LINE_CHARS = 7  # 3x5 font: 7 chars = 27 px, fits inside the border
+
+# Default accent colors per card (editable in the control panel).
+DEFAULT_COLORS = {
+    "clock": (60, 110, 235),
+    "weather_pc": (30, 170, 235),
+    "pc": (40, 210, 90),
+    "apps": (110, 100, 240),
+    "unread": (200, 200, 210),
+    "notifications": (245, 200, 30),
+    "music": (190, 70, 235),
+    "mail": (30, 150, 245),
+    "slack": (170, 70, 235),
+    "phone": (245, 200, 30),
+    "meeting": (40, 215, 90),
+    "render": (255, 140, 20),
+    "alarm": (240, 50, 50),
+}
 
 # --------------------------------------------------------------------------
-# Pixel-art icons. One char per pixel; '.' is transparent.
+# Icons ('.' transparent, '#' = accent color, letters = PALETTE)
 # --------------------------------------------------------------------------
 PALETTE = {
-    "W": (235, 235, 235),
-    "G": (120, 120, 130),
-    "Y": (255, 200, 0),
-    "O": (255, 120, 0),
-    "B": (40, 120, 255),
-    "C": (120, 200, 255),
-    "R": (224, 30, 90),
-    "K": (54, 197, 240),
-    "E": (46, 182, 125),
-    "S": (236, 178, 46),
-    "N": (60, 200, 90),
-    "P": (180, 90, 255),
+    "W": (235, 235, 235), "G": (120, 120, 130), "Y": (255, 200, 0), "O": (255, 120, 0),
+    "B": (40, 120, 255), "C": (120, 200, 255), "R": (224, 30, 90), "K": (54, 197, 240),
+    "E": (46, 182, 125), "S": (236, 178, 46), "D": (20, 20, 30),
 }
 
 ICONS: dict[str, list[str]] = {
-    # ---- weather (11x9) ----
-    "sun": [
-        ".....Y.....",
-        "..Y.....Y..",
-        "....YYY....",
-        "...YYYYY...",
-        "Y..YYYYY..Y",
-        "...YYYYY...",
-        "....YYY....",
-        "..Y.....Y..",
-        ".....Y.....",
-    ],
-    "moon": [
-        "...YYY.....",
-        "..YYY......",
-        ".YYY.......",
-        ".YY........",
-        ".YY........",
-        ".YYY.....Y.",
-        "..YYYY.YY..",
-        "...YYYYY...",
-        "...........",
-    ],
-    "partly": [
-        ".Y..Y......",
-        "...YYY.....",
-        "Y.YYYWWW...",
-        "..YYWWWWW..",
-        "...WWWWWWW.",
-        "..WWWWWWWWW",
-        "..WWWWWWWWW",
-        "...GGGGGGG.",
-        "...........",
-    ],
-    "cloud": [
-        "...........",
-        "....WWW....",
-        "..WWWWWW...",
-        ".WWWWWWWWW.",
-        "WWWWWWWWWWW",
-        "WWWWWWWWWWW",
-        ".GGGGGGGGG.",
-        "...........",
-        "...........",
-    ],
-    "rain": [
-        "....WWW....",
-        "..WWWWWW...",
-        ".WWWWWWWWW.",
-        "WWWWWWWWWWW",
-        ".GGGGGGGGG.",
-        "...........",
-        ".B..B..B...",
-        "B..B..B....",
-        "...........",
-    ],
-    "snow": [
-        "....WWW....",
-        "..WWWWWW...",
-        ".WWWWWWWWW.",
-        "WWWWWWWWWWW",
-        ".GGGGGGGGG.",
-        "...........",
-        ".C...C...C.",
-        "...C...C...",
-        ".C...C...C.",
-    ],
-    "storm": [
-        "....GGG....",
-        "..GGGGGG...",
-        ".GGGGGGGGG.",
-        "GGGGGGGGGGG",
-        ".GGGYGGGGG.",
-        "...YY......",
-        "..YYYY.....",
-        "....Y......",
-        "...Y.......",
-    ],
-    "fog": [
-        "...........",
-        "GGGGGGGG...",
-        "...........",
-        "..GGGGGGGGG",
-        "...........",
-        "GGGGGGGGG..",
-        "...........",
-        "..GGGGGGGG.",
-        "...........",
-    ],
-    # ---- sources (7x7 / 9x7) ----
-    "mail": [
-        "#########",
-        "##.....##",
-        "#.#...#.#",
-        "#..#.#..#",
-        "#...#...#",
-        "#.......#",
-        "#########",
-    ],
-    "slack": [
-        "..K.E..",
-        "..K.E..",
-        "RRKRERR",
-        "..K.E..",
-        "SSKSESS",
-        "..K.E..",
-        "..K.E..",
-    ],
-    "bell": [
-        "...#...",
-        "..###..",
-        ".#####.",
-        ".#####.",
-        ".#####.",
-        "#######",
-        "...#...",
-    ],
-    "chat": [
-        "#######",
-        "#.....#",
-        "#.#.#.#",
-        "#.....#",
-        "#######",
-        ".##....",
-        ".#.....",
-    ],
-    "dot": [
-        ".###.",
-        "#####",
-        "#####",
-        "#####",
-        ".###.",
-    ],
+    "sun": [".....Y.....", "..Y.....Y..", "....YYY....", "...YYYYY...", "Y..YYYYY..Y",
+            "...YYYYY...", "....YYY....", "..Y.....Y..", ".....Y....."],
+    "moon": ["...YYY.....", "..YYY......", ".YYY.......", ".YY........", ".YY........",
+             ".YYY.....Y.", "..YYYY.YY..", "...YYYYY...", "..........."],
+    "partly": [".Y..Y......", "...YYY.....", "Y.YYYWWW...", "..YYWWWWW..", "...WWWWWWW.",
+               "..WWWWWWWWW", "..WWWWWWWWW", "...GGGGGGG.", "..........."],
+    "cloud": ["...........", "....WWW....", "..WWWWWW...", ".WWWWWWWWW.", "WWWWWWWWWWW",
+              "WWWWWWWWWWW", ".GGGGGGGGG.", "...........", "..........."],
+    "rain": ["....WWW....", "..WWWWWW...", ".WWWWWWWWW.", "WWWWWWWWWWW", ".GGGGGGGGG.",
+             "...........", ".B..B..B...", "B..B..B....", "..........."],
+    "snow": ["....WWW....", "..WWWWWW...", ".WWWWWWWWW.", "WWWWWWWWWWW", ".GGGGGGGGG.",
+             "...........", ".C...C...C.", "...C...C...", ".C...C...C."],
+    "storm": ["....GGG....", "..GGGGGG...", ".GGGGGGGGG.", "GGGGGGGGGGG", ".GGGYGGGGG.",
+              "...YY......", "..YYYY.....", "....Y......", "...Y......."],
+    "fog": ["...........", "GGGGGGGG...", "...........", "..GGGGGGGGG", "...........",
+            "GGGGGGGGG..", "...........", "..GGGGGGGG.", "..........."],
+    "mail": ["#########", "##.....##", "#.#...#.#", "#..#.#..#", "#...#...#", "#.......#", "#########"],
+    "slack": ["..K.E..", "..K.E..", "RRKRERR", "..K.E..", "SSKSESS", "..K.E..", "..K.E.."],
+    "bell": ["...#...", "..###..", ".#####.", ".#####.", ".#####.", "#######", "...#..."],
+    "chat": ["#######", "#.....#", "#.#.#.#", "#.....#", "#######", ".##....", ".#....."],
+    "note": ["..#####", "..#...#", "..#...#", "..#...#", "###.###", "###.###"],
+    "calendar": [".#.....#.", "#########", "#########", "#.......#", "#.#.#.#.#",
+                 "#.......#", "#.#.#.#.#", "#########"],
+    "clapper": ["W.W.W.W.W", "WWWWWWWWW", ".........", "#########", "#.......#", "#.......#", "#########"],
+    "laptop": [".#######.", ".#DDDDD#.", ".#DDDDD#.", ".#DDDDD#.", ".#######.", "#########"],
+    "chip": [".#.#.#.", "#######", ".#...#.", "##...##", ".#...#.", "#######", ".#.#.#."],
+    "alarm": ["##.....##", "#.#####.#", ".#.....#.", "#...#...#", "#...#...#",
+              "#...##..#", "#.......#", ".#.....#.", "..#####.."],
+    "grid": ["###.###", "#.#.#.#", "###.###", ".......", "###.###", "#.#.#.#", "###.###"],
 }
 
 
@@ -175,28 +90,15 @@ def icon_size(name: str) -> tuple[int, int]:
     return len(rows[0]), len(rows)
 
 
-def draw_icon(draw: ImageDraw.ImageDraw, xy, name: str, color=None) -> None:
-    """Draw an icon. '#' pixels use `color`; letters use PALETTE."""
+def draw_icon(d: ImageDraw.ImageDraw, xy, name: str, color=None) -> None:
     x0, y0 = xy
     for y, row in enumerate(ICONS[name]):
         for x, c in enumerate(row):
-            if c == ".":
-                continue
-            fill = color if c == "#" else PALETTE.get(c, color or WHITE)
-            draw.point((x0 + x, y0 + y), fill=fill)
-
-
-def _canvas() -> tuple[Image.Image, ImageDraw.ImageDraw]:
-    img = Image.new("RGB", (SIZE, SIZE), BLACK)
-    return img, ImageDraw.Draw(img)
-
-
-def _centered_x(text: str, scale: int = 1) -> int:
-    return max(0, (SIZE - text_width(text, scale)) // 2)
+            if c != ".":
+                d.point((x0 + x, y0 + y), fill=color if c == "#" else PALETTE.get(c, color or WHITE))
 
 
 def weather_icon_for(code: int | None, is_day: bool = True) -> str:
-    """Map an Open-Meteo WMO weather code to an icon name."""
     if code is None:
         return "cloud"
     if code == 0:
@@ -216,150 +118,353 @@ def weather_icon_for(code: int | None, is_day: bool = True) -> str:
     return "cloud"
 
 
+def weather_word(code: int | None) -> str:
+    return {"sun": "CLEAR", "moon": "CLEAR", "partly": "PARTLY", "cloud": "CLOUDY", "fog": "FOG",
+            "snow": "SNOW", "storm": "STORM", "rain": "RAIN"}[weather_icon_for(code)]
+
+
 # --------------------------------------------------------------------------
-# Screens
+# Building blocks
 # --------------------------------------------------------------------------
-def render_home(
-    now: datetime,
-    weather: dict | None,
-    badges: Iterable[tuple[str, tuple[int, int, int], int]] = (),
-    hour24: bool = True,
-    clock_color=(255, 255, 255),
-) -> Image.Image:
-    """Clock on top, weather in the middle, unread badges (or date) at the bottom.
-
-    badges: (icon_name, color, count) tuples - only non-zero ones are shown.
-    """
-    img, d = _canvas()
-
-    # --- clock: two big digit pairs (6x10 each digit) and a 2px colon ---
-    hour = now.hour if hour24 else (now.hour % 12 or 12)
-    hh, mm = f"{hour:02d}", f"{now.minute:02d}"
-    if not hour24 and hh.startswith("0"):
-        hh = " " + hh[1]
-    draw_text(d, (0, 1), hh, clock_color, scale=2)
-    d.rectangle((15, 4, 16, 5), fill=clock_color)
-    d.rectangle((15, 8, 16, 9), fill=clock_color)
-    draw_text(d, (18, 1), mm, clock_color, scale=2)
-
-    # --- weather row ---
-    if weather and weather.get("temp") is not None:
-        icon = weather_icon_for(weather.get("code"), weather.get("is_day", True))
-        draw_icon(d, (0, 13), icon)
-        temp = f"{round(weather['temp'])}"
-        tw = text_width(temp, scale=2)
-        tx = min(SIZE - tw - 4, 13 + max(0, (15 - tw) // 2))
-        tcol = _temp_color(weather["temp"], weather.get("unit", "C"))
-        x = draw_text(d, (tx, 13), temp, tcol, scale=2)
-        draw_text(d, (x - 1, 13), "°", tcol)
-    else:
-        draw_text(d, (_centered_x("NO WX"), 15), "NO WX", GRAY)
-
-    # --- bottom row: badges if anything unread, otherwise the date ---
-    active = [(n, c, k) for n, c, k in badges if k > 0][:3]
-    if active:
-        x = 0
-        for name, color, count in active:
-            d.rectangle((x, 25, x + 2, 29), fill=color)  # colored marker bar
-            label = "9+" if count > 9 else str(count)
-            x = draw_text(d, (x + 4, 25), label, WHITE) + 2
-    else:
-        date = now.strftime("%a %d").upper()
-        draw_text(d, (_centered_x(date), 25), date, GRAY)
-    return img
+def _dim(color, f: float):
+    return tuple(int(c * f) for c in color)
 
 
-def _temp_color(temp: float, unit: str = "C"):
-    c = temp if unit.upper() == "C" else (temp - 32) * 5 / 9
-    if c <= 5:
-        return (120, 200, 255)
-    if c <= 18:
-        return (120, 255, 200)
-    if c <= 28:
-        return (255, 220, 80)
-    if c <= 35:
-        return (255, 140, 40)
-    return (255, 60, 40)
+def card(color, glow: bool = False) -> tuple[Image.Image, ImageDraw.ImageDraw]:
+    """Black canvas with a rounded 1-px border in `color`."""
+    img = Image.new("RGB", (SIZE, SIZE), BLACK)
+    d = ImageDraw.Draw(img)
+    d.rectangle((0, 0, SIZE - 1, SIZE - 1), outline=color)
+    for x, y in ((0, 0), (SIZE - 1, 0), (0, SIZE - 1), (SIZE - 1, SIZE - 1)):
+        d.point((x, y), fill=BLACK)
+    if glow:
+        d.rectangle((1, 1, SIZE - 2, SIZE - 2), outline=_dim(color, 0.35))
+    return img, d
 
 
-def render_summary(rows: list[dict]) -> Image.Image:
-    """Up to 4 rows of `icon/marker  LABEL  value`.
-
-    rows: dicts with keys label, value, color, and optional icon.
-    """
-    img, d = _canvas()
-    for i, row in enumerate(rows[:4]):
-        y = 1 + i * 8
-        color = tuple(row.get("color", WHITE))
-        d.rectangle((0, y, 1, y + GLYPH_H - 1), fill=color)
-        value = sanitize(str(row.get("value", "")))[:4]
-        vw = text_width(value)
-        label_room = (SIZE - vw - 4 - 3) // 4  # chars that fit before the value
-        label = sanitize(str(row.get("label", "")))[: max(1, label_room)]
-        draw_text(d, (3, y), label, color)
-        draw_text(d, (SIZE - vw, y), value, WHITE)
-    if not rows:
-        draw_text(d, (_centered_x("ALL"), 9), "ALL", (60, 200, 90))
-        draw_text(d, (_centered_x("CLEAR"), 17), "CLEAR", (60, 200, 90))
-    return img
+def time_text(now: datetime, hour24: bool) -> str:
+    if hour24:
+        return now.strftime("%H:%M")
+    return f"{now.hour % 12 or 12}:{now.minute:02d}"
 
 
-def render_alert(
-    source: str,
-    icon: str,
-    color,
-    sender: str,
-    message: str,
-    step: int = 2,
-    frame_ms: int = 70,
-    max_frames: int = 140,
-    max_chars: int = 48,
-) -> tuple[list[Image.Image], list[int]]:
-    """Animated alert: header (icon + source), sender line, big scrolling message.
+def tight_width(text: str) -> int:
+    """Width of text drawn with draw_tight (':' is only 1 px wide)."""
+    return sum(1 if ch == ":" else 3 for ch in text) + max(0, len(text) - 1)
 
-    Returns (frames, durations_ms) suitable for an animated GIF.
-    """
-    source = sanitize(source)[:5].upper()
-    sender = sanitize(sender)
-    message = sanitize(message)[:max_chars] or "NEW MESSAGE"
 
-    def base(flash: bool) -> tuple[Image.Image, ImageDraw.ImageDraw]:
-        img, d = _canvas()
-        if flash:
-            d.rectangle((0, 0, SIZE - 1, 9), fill=tuple(int(c * 0.35) for c in color))
-        iw, ih = icon_size(icon)
-        draw_icon(d, (1, 1 + (7 - ih) // 2 if ih < 8 else 1), icon, color)
-        draw_text(d, (iw + 3, 2), source, WHITE if flash else color)
-        return img, d
+def draw_tight(d, xy, text: str, color) -> None:
+    x, y = xy
+    for ch in text:
+        if ch == ":":
+            d.point((x, y + 1), fill=color)
+            d.point((x, y + 3), fill=color)
+            x += 2
+        else:
+            draw_text(d, (x, y), ch, color)
+            x += 4
 
-    frames: list[Image.Image] = []
-    durations: list[int] = []
 
-    # 1) attention flash
-    for i in range(4):
-        img, _ = base(flash=(i % 2 == 0))
-        frames.append(img)
-        durations.append(250)
+def header(d, icon: str, color, now: datetime, hour24: bool, badge: int = 0) -> None:
+    """Icon top-left, small time top-right, optional red badge on the icon."""
+    w, h = icon_size(icon)
+    draw_icon(d, (2, 2 + max(0, (7 - h) // 2)), icon, color)
+    if badge:
+        bx = 2 + w - 2
+        d.rectangle((bx, 1, bx + 2, 3), fill=RED)
+    t = time_text(now, hour24)
+    draw_tight(d, (SIZE - 2 - tight_width(t), 3), t, SOFT)
 
-    # 2) scrolling body (sender stays static: fewer changed pixels = smaller GIF)
-    sender = sender[:8]
-    msg_w = text_width(message, scale=2)
-    travel = msg_w + SIZE
-    n = min(max_frames, travel // step + 1)
+
+def bar(d, y: int, frac: float, color, x0: int = 2, x1: int = SIZE - 3, h: int = 2) -> None:
+    frac = max(0.0, min(1.0, frac))
+    d.rectangle((x0, y, x1, y + h - 1), fill=TRACK)
+    fill_to = x0 + round((x1 - x0 + 1) * frac) - 1
+    if fill_to >= x0:
+        d.rectangle((x0, y, fill_to, y + h - 1), fill=color)
+
+
+def centered(d, y: int, text: str, color) -> None:
+    text = text[:LINE_CHARS]
+    draw_text(d, ((SIZE - text_width(text)) // 2, y), text, color)
+
+
+def wrap(text: str, width: int = LINE_CHARS) -> list[str]:
+    """Word-wrap for the 3x5 font; long words are hard-split."""
+    words, lines, cur = sanitize(text).upper().split(), [], ""
+    for w in words:
+        while len(w) > width:
+            if cur:
+                lines.append(cur)
+                cur = ""
+            lines.append(w[:width])
+            w = w[width:]
+        if not cur:
+            cur = w
+        elif len(cur) + 1 + len(w) <= width:
+            cur += " " + w
+        else:
+            lines.append(cur)
+            cur = w
+    if cur:
+        lines.append(cur)
+    return lines or [""]
+
+
+def page(lines: list[str], per_page: int, page_seconds: float = 2.5, now: float | None = None) -> list[str]:
+    """Pick the page of `lines` to show right now (rotates over time)."""
+    pages = [lines[i:i + per_page] for i in range(0, len(lines), per_page)] or [[""]]
+    idx = int((now or _time.time()) / page_seconds) % len(pages)
+    return pages[idx]
+
+
+def age_text(seconds: float) -> str:
+    m = int(seconds // 60)
+    if m < 1:
+        return "NOW"
+    if m < 60:
+        return f"{m}M"
+    h = m // 60
+    return f"{h}H" if h < 24 else f"{h // 24}D"
+
+
+def mmss(seconds: float) -> str:
+    seconds = max(0, int(seconds))
+    if seconds >= 3600:
+        return f"{seconds // 3600}:{(seconds % 3600) // 60:02d}"
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def level_bars(d, x: int, y_base: int, frac: float, color, n: int = 4) -> None:
+    """Little signal-style bars (like the mockup), lit up to `frac`."""
+    lit = round(frac * n)
     for i in range(n):
-        img, d = base(flash=False)
-        draw_text(d, (_centered_x(sender), 12), sender, (200, 200, 200))
-        draw_text(d, (SIZE - i * step, 20), message, WHITE, scale=2)
-        frames.append(img)
-        durations.append(frame_ms)
-    return frames, durations
+        hgt = 2 + i
+        d.rectangle((x + i * 2, y_base - hgt + 1, x + i * 2, y_base), fill=color if i < lit else TRACK)
 
 
-def render_text_card(lines: list[tuple[str, tuple[int, int, int]]]) -> Image.Image:
-    """Simple centered multi-line card (used for startup / errors)."""
-    img, d = _canvas()
+def human_rate(bps: float) -> str:
+    if bps >= 1e6:
+        v = bps / 1e6
+        return (f"{v:.1f}" if v < 10 else f"{int(v)}") + "M"
+    if bps >= 1e3:
+        return f"{int(bps / 1e3)}K"
+    return f"{int(bps)}B"
+
+
+# --------------------------------------------------------------------------
+# Cards
+# --------------------------------------------------------------------------
+def card_clock(now, weather, pc, color, hour24=True, online=True):
+    img, d = card(color)
+    if online:
+        d.rectangle((28, 2, 29, 3), fill=GREEN)
+    t = time_text(now, hour24)
+    tw = big_width(t)
+    if hour24:
+        draw_big(d, ((SIZE - tw) // 2, 6), t, WHITE)
+    else:
+        ampm = "AM" if now.hour < 12 else "PM"
+        total = tw + 2 + text_width(ampm)
+        x = draw_big(d, ((SIZE - total) // 2, 6), t, WHITE)
+        draw_text(d, (x + 2, 8), ampm, SOFT)
+    centered(d, 15, now.strftime("%a %d").upper(), SOFT)
+    if weather and weather.get("temp") is not None:
+        draw_icon(d, (2, 20), weather_icon_for(weather.get("code"), weather.get("is_day", True)))
+        draw_text(d, (14, 22), f"{round(weather['temp'])}°", WHITE)
+    if pc:
+        level_bars(d, 25, 28, pc.get("cpu", 0) / 100, color, n=3)
+    return img
+
+
+def card_weather_pc(weather, pc, color):
+    img, d = card(color)
+    if weather and weather.get("temp") is not None:
+        draw_icon(d, (2, 2), weather_icon_for(weather.get("code"), weather.get("is_day", True)))
+        temp = f"{round(weather['temp'])}°"
+        draw_big(d, (SIZE - 2 - big_width(temp), 3), temp, WHITE)
+    else:
+        centered(d, 4, "NO WX", DIM)
+    d.line((2, 12, SIZE - 3, 12), fill=_dim(color, 0.6))
+    pc = pc or {}
+    rows = [("CPU", f"{int(pc.get('cpu', 0))}%", (90, 170, 255)),
+            ("RAM", f"{int(pc.get('ram', 0))}%", (40, 210, 90)),
+            ("DL", human_rate(pc.get("net_down", 0)), (200, 200, 210))]
+    for i, (label, value, col) in enumerate(rows):
+        y = 14 + i * 6
+        draw_text(d, (2, y), label, col)
+        draw_text(d, (SIZE - 2 - text_width(value), y), value, WHITE)
+    return img
+
+
+def card_pc(pc, color):
+    img, d = card(color)
+    pc = pc or {}
+    draw_icon(d, (2, 2), "laptop", (60, 150, 255))
+    d.rectangle((28, 2, 29, 3), fill=GREEN)
+    level_bars(d, 13, 7, pc.get("cpu", 0) / 100, (60, 200, 230), n=6)
+    rows = [("CPU", pc.get("cpu"), (90, 170, 255)), ("RAM", pc.get("ram"), (40, 210, 90))]
+    if pc.get("gpu") is not None:
+        rows.append(("GPU", pc.get("gpu"), (170, 90, 255)))
+    for i, (label, val, col) in enumerate(rows):
+        y = 10 + i * 6
+        v = int(val or 0)
+        draw_text(d, (2, y), label, col)
+        draw_text(d, (14, y), f"{min(v, 99):02d}", WHITE)
+        bar(d, y + 1, v / 100, col, x0=22, x1=29, h=3)
+    y = 10 + len(rows) * 6
+    if y <= 24:
+        down = "↓" + human_rate(pc.get("net_down", 0))
+        up = "↑" + human_rate(pc.get("net_up", 0))
+        draw_text(d, (2, y), down, SOFT)
+        if text_width(down) + text_width(up) + 2 <= SIZE - 4:
+            draw_text(d, (SIZE - 2 - text_width(up), y), up, SOFT)
+    return img
+
+
+def card_apps(apps: list[dict], color):
+    """apps: [{label, running, color}] - green dot = running."""
+    img, d = card(color)
+    draw_icon(d, (2, 2), "grid", color)
+    draw_text(d, (11, 3), "APPS", SOFT)
+    for i, app in enumerate(apps[:4]):
+        y = 11 + i * 5
+        label = sanitize(app.get("label", "?")).upper()[:5]
+        draw_text(d, (2, y), label, tuple(app.get("color", WHITE)))
+        dot = GREEN if app.get("running") else DIM
+        d.rectangle((27, y + 1, 29, y + 3), fill=dot)
+    return img
+
+
+def card_unread(rows: list[dict], color):
+    img, d = card(color)
+    for i, row in enumerate(rows[:4]):
+        y = 3 + i * 7
+        col = tuple(row.get("color", WHITE))
+        value = sanitize(str(row.get("value", "")))[:3]
+        label = sanitize(str(row.get("label", ""))).upper()[: 6 - len(value) // 2]
+        d.rectangle((2, y, 3, y + 4), fill=col)
+        draw_text(d, (5, y), label[:4], col)
+        draw_text(d, (SIZE - 2 - text_width(value), y), value, WHITE)
+    if not rows:
+        centered(d, 10, "ALL", GREEN)
+        centered(d, 17, "CLEAR", GREEN)
+    return img
+
+
+def card_notifications(items: list[dict], now: datetime, color, hour24=True):
+    """Recent phone/app notifications: [{label, color, time}] newest first."""
+    img, d = card(color)
+    header(d, "bell", color, now, hour24, badge=len(items))
+    shown = items[:3] if len(items) <= 3 else items[:2]
+    for i, it in enumerate(shown):
+        y = 11 + i * 6
+        draw_text(d, (2, y), sanitize(it["label"]).upper()[:4], tuple(it.get("color", WHITE)))
+        a = age_text(now.timestamp() - it["time"])
+        draw_text(d, (SIZE - 2 - text_width(a), y), a, SOFT)
+    if len(items) > 3:
+        draw_text(d, (2, 23), f"+{len(items) - 2} MORE", DIM)
+    if not items:
+        centered(d, 16, "NONE", DIM)
+    return img
+
+
+def card_music(music: dict, now: datetime, color, hour24=True):
+    img, d = card(color)
+    draw_icon(d, (2, 2), "note", color)
+    # animated equalizer (changes every refresh)
+    t = now.timestamp()
+    for i in range(5):
+        h = 2 + int(3 * (1 + math.sin(t * 3.1 + i * 1.7)) / 2 + (i % 2)) if music.get("playing") else 1
+        d.rectangle((19 + i * 2, 8 - h, 19 + i * 2, 7), fill=(60, 150, 255))
+    title = wrap(music.get("title") or "UNKNOWN")
+    artist = wrap(music.get("artist") or "")
+    draw_text(d, (2, 10), page(title, 1)[0], color)
+    draw_text(d, (2, 16), page(artist, 1)[0] if artist != [""] else "", SOFT)
+    pos, dur = music.get("position") or 0, music.get("duration") or 0
+    if dur:
+        draw_tight(d, (2, 22), mmss(pos), WHITE)
+        right = mmss(dur)
+        draw_tight(d, (SIZE - 2 - tight_width(right), 22), right, DIM)
+        bar(d, 28, pos / dur, color)
+    else:
+        draw_text(d, (2, 22), "PLAYING" if music.get("playing") else "PAUSED", SOFT)
+    return img
+
+
+def card_message(kind_icon: str, color, sender: str, text: str, now: datetime,
+                 remaining: float, hour24=True, badge: int = 0, age: str | None = None):
+    """Mail / Slack / phone notification: header, sender, 2 paged lines, timer bar."""
+    img, d = card(color)
+    header(d, kind_icon, color, now, hour24, badge=badge)
+    s = sanitize(sender).upper()
+    if age:
+        s = s[: LINE_CHARS - len(age) - 1]
+        draw_text(d, (SIZE - 2 - text_width(age), 10), age, DIM)
+    draw_text(d, (2, 10), s[:LINE_CHARS], color)
+    for i, line in enumerate(page(wrap(text), 2)):
+        draw_text(d, (2, 16 + i * 6), line, WHITE if i == 0 else SOFT)
+    bar(d, 28, remaining, color)
+    return img
+
+
+def card_meeting(meeting: dict, now: datetime, color, hour24=True, window_min: int = 15):
+    img, d = card(color)
+    header(d, "calendar", color, now, hour24)
+    secs = meeting["start"].timestamp() - now.timestamp()
+    lines = wrap(meeting.get("title") or "MEETING")
+    draw_text(d, (2, 11), page(lines, 1, 3)[0], color)
+    if secs > 0:
+        cd = mmss(secs) if secs < 3600 else mmss(secs)
+        draw_big(d, ((SIZE - big_width(cd)) // 2, 18), cd, GREEN if secs > 120 else (255, 200, 0))
+        bar(d, 27, 1 - secs / (window_min * 60), color)
+    else:
+        centered(d, 18, "NOW", (255, 200, 0))
+        centered(d, 24, "JOIN!", WHITE)
+    return img
+
+
+def card_render(render: dict, now: datetime, color):
+    img, d = card(color)
+    draw_icon(d, (2, 2), "clapper", color)
+    name = sanitize(render.get("name") or "RENDER").upper()[:4]
+    draw_text(d, (SIZE - 2 - text_width(name), 3), name, color)
+    prog = render.get("progress")
+    cx, cy = 15.5, 17.5
+    for ang in range(0, 360, 4):
+        a = math.radians(ang - 90)
+        if prog is None:  # unknown progress: rotating arc
+            lit = ((ang - now.timestamp() * 120) % 360) < 90
+        else:
+            lit = ang < prog * 360
+        col = color if lit else TRACK
+        for r in (6.6, 7.6):
+            d.point((round(cx + r * math.cos(a)), round(cy + r * math.sin(a))), fill=col)
+    label = f"{int(prog * 100)}%" if prog is not None else "..."
+    draw_text(d, (16 - text_width(label) // 2, 16), label, WHITE)
+    eta = render.get("eta")
+    bottom = mmss(eta) if eta else mmss(now.timestamp() - render.get("started", now.timestamp()))
+    draw_tight(d, ((SIZE - tight_width(bottom)) // 2, 26), bottom, SOFT if eta else DIM)
+    return img
+
+
+def card_alarm(alarm: dict, now: datetime, color, hour24=True):
+    flash = int(now.timestamp()) % 2 == 0
+    img, d = card(color if flash else (255, 200, 0), glow=flash)
+    draw_icon(d, (11, 2), "alarm", (255, 200, 0) if flash else color)
+    centered(d, 13, "WAKE UP", WHITE)
+    m = alarm.get("meeting") or {}
+    if m.get("start"):
+        t = time_text(m["start"], hour24)
+        centered(d, 19, t, (255, 200, 0))
+    title = wrap(m.get("title") or "")
+    centered(d, 25, page(title, 1)[0], SOFT)
+    return img
+
+
+def card_text(lines: list[tuple[str, tuple]], color=(60, 200, 90)):
+    img, d = card(color)
     top = (SIZE - len(lines) * 7 + 2) // 2
-    for i, (text, color) in enumerate(lines[:4]):
-        text = sanitize(text)[:8]
-        draw_text(d, (_centered_x(text), top + i * 7), text, color)
+    for i, (text, col) in enumerate(lines[:4]):
+        centered(d, top + i * 7, sanitize(text).upper(), col)
     return img

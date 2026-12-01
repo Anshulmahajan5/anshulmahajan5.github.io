@@ -14,6 +14,7 @@ import logging
 from email.header import decode_header, make_header
 from email.utils import parseaddr
 
+from ..config import hex_to_rgb
 from ..state import Alert, HubState
 
 log = logging.getLogger("hub.mail")
@@ -55,8 +56,11 @@ def _check(acct: dict, known: set[bytes] | None) -> tuple[set[bytes], list[tuple
 
 async def run_account(state: HubState, acct: dict, key: str) -> None:
     label = acct.get("label", "MAIL")
-    color = tuple(acct.get("color", [40, 120, 255]))
+    color = hex_to_rgb(acct.get("color") or "#1e96f5")
     interval = max(20, int(acct.get("poll_seconds", 60)))
+    if not acct.get("host") or not acct.get("username") or not acct.get("password"):
+        log.warning("%s: incomplete account (host/username/password) - skipped", label)
+        return
     known: set[bytes] | None = None  # None on first run: don't alert for old unread mail
     while True:
         try:
@@ -65,7 +69,7 @@ async def run_account(state: HubState, acct: dict, key: str) -> None:
             state.set_count(key, label, len(uids), color, icon="mail")
             for sender, subject in fresh:
                 log.info("%s: new mail from %s: %s", label, sender, subject)
-                state.push_alert(Alert(label[:5], "mail", color, sender, subject))
+                state.push_alert(Alert("mail", "mail", None, sender, subject, badge=len(uids)))
             await asyncio.sleep(interval)
         except imaplib.IMAP4.error as exc:
             log.error("%s: IMAP login/command error: %s (check username/app password)", label, exc)
@@ -78,8 +82,9 @@ async def run_account(state: HubState, acct: dict, key: str) -> None:
 async def run(state: HubState, cfg: dict) -> None:
     accounts = cfg.get("accounts", [])
     if not accounts:
-        log.warning("mail: enabled but no [[mail.accounts]] configured")
+        log.warning("mail: enabled but no accounts added yet (Connections tab)")
         return
+    poll = cfg.get("poll_seconds", 60)
     await asyncio.gather(*(
-        run_account(state, acct, f"mail:{i}") for i, acct in enumerate(accounts)
+        run_account(state, {"poll_seconds": poll, **acct}, f"mail:{i}") for i, acct in enumerate(accounts)
     ))

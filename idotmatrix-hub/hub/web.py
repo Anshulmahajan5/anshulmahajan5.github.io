@@ -1,0 +1,238 @@
+"""Control panel: a local web app on http://127.0.0.1:8766 (this computer only)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import secrets
+import sys
+import time
+from datetime import date, datetime
+from pathlib import Path
+
+from aiohttp import web
+
+from . import config as C
+from .demo import render_demo
+from .display import png_bytes, scan
+from .render import DEFAULT_COLORS
+from .sources.gcal import CalendarService
+from .sources.render_watch import update_render
+from .system import lan_ip
+
+log = logging.getLogger("hub.web")
+STATIC = Path(__file__).parent / "static"
+EXTRAS = Path(__file__).parent.parent / "extras"
+
+
+def _json_default(o):
+    if isinstance(o, (datetime, date)):
+        return o.isoformat()
+    if isinstance(o, bytes):
+        return None
+    if isinstance(o, tuple):
+        return list(o)
+    if hasattr(o, "__dict__"):
+        return o.__dict__
+    return str(o)
+
+
+def jresp(data, status=200):
+    return web.Response(text=json.dumps(data, default=_json_default), status=status,
+                        content_type="application/json")
+
+
+def rgb_hex(c) -> str:
+    try:
+        return "#%02x%02x%02x" % tuple(c)
+    except Exception:  # noqa: BLE001
+        return "#cccccc"
+
+
+async def start_web(hub, port: int) -> None:
+    allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    allowed_origins = {f"http://{h}" for h in allowed_hosts}
+
+    @web.middleware
+    async def guard(request: web.Request, handler):
+        # Block DNS-rebinding and cross-site requests from other web pages.
+        if request.host not in allowed_hosts:
+            raise web.HTTPForbidden(text="forbidden host")
+        origin = request.headers.get("Origin")
+        if request.method != "GET" and origin and origin not in allowed_origins:
+            raise web.HTTPForbidden(text="forbidden origin")
+        return await handler(request)
+
+    # ---- pages -----------------------------------------------------------
+    async def index(request):
+        return web.FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store"})
+
+    async def blender_addon(request):
+        return web.FileResponse(EXTRAS / "blender_pixelhub.py", headers={
+            "Content-Disposition": "attachment; filename=blender_pixelhub.py"})
+
+    # ---- data ------------------------------------------------------------
+    async def meta(request):
+        return jresp({
+            "screens": [{"id": k, "label": v[0], "desc": v[1]} for k, v in C.SCREENS.items()],
+            "priority_labels": C.PRIORITY_ITEMS,
+            "lead_options": C.LEAD_OPTIONS,
+            "default_colors": {k: rgb_hex(v) for k, v in DEFAULT_COLORS.items()},
+            "lan_ip": lan_ip(),
+            "platform": sys.platform,
+            "preview": hub.preview,
+        })
+
+    async def get_config(request):
+        return jresp(C.masked(hub.cfg))
+
+    async def post_config(request):
+        new = await request.json()
+        if not isinstance(new, dict):
+            raise web.HTTPBadRequest(text="expected an object")
+        hub.update_config(new)
+        return jresp({"ok": True, "config": C.masked(hub.cfg)})
+
+    async def get_state(request):
+        s = hub.state
+        t = time.time()
+        music = dict(s.music) if s.music else None
+        if music and music.get("playing"):
+            music["position"] = min(music.get("duration") or 1e9, music["position"] + t - music["updated"])
+        since = float(request.query.get("log_since", 0))
+        return jresp({
+            "now": datetime.now().astimezone().isoformat(),
+            "screen": s.screen,
+            "device": s.device,
+            "weather": s.weather,
+            "pc": s.pc,
+            "apps": [dict(a, color=rgb_hex(a["color"])) for a in s.apps],
+            "music": music,
+            "render": s.render,
+            "unread": [dict(r, color=rgb_hex(r["color"])) for r in s.unread_rows()],
+            "notifications": [dict(n, color=rgb_hex(n["color"])) for n in list(s.notifications)[:10]],
+            "recent_alerts": list(s.recent_alerts)[:10],
+            "calendar": s.calendar,
+            "meetings": [{"title": m["title"], "start": m["start"], "end": m["end"]} for m in s.meetings[:10]],
+            "alarm": {k: v for k, v in s.alarm.items() if k != "meeting"},
+            "keep_awake": hub.awake,
+            "logs": [line for line in hub.logs.lines if line["t"] > since][-150:],
+            "sources": {k: not v[0].done() for k, v in hub.tasks.items()},
+        })
+
+    async def frame_png(request):
+        return web.Response(body=hub.state.frame_png or b"", content_type="image/png",
+                            headers={"Cache-Control": "no-store"})
+
+    async def screen_png(request):
+        name = request.match_info["name"]
+        if name not in C.SCREENS:
+            raise web.HTTPNotFound()
+        colors = hub.director.colors(hub.cfg)
+        img = render_demo(name, colors, hub.cfg["device"].get("hour24", False))
+        return web.Response(body=png_bytes(img), content_type="image/png",
+                            headers={"Cache-Control": "no-store"})
+
+    async def icon_png(request):
+        from PIL import Image, ImageDraw
+
+        from .render import ICONS, draw_icon, icon_size
+
+        name = request.match_info["name"]
+        if name not in ICONS:
+            raise web.HTTPNotFound()
+        w, h = icon_size(name)
+        img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        draw_icon(ImageDraw.Draw(img), (0, 0), name, C.hex_to_rgb(request.query.get("c", "#ffffff")))
+        return web.Response(body=png_bytes(img), content_type="image/png",
+                            headers={"Cache-Control": "max-age=3600"})
+
+    # ---- actions -----------------------------------------------------------
+    async def action(request):
+        p = await request.json()
+        a = p.get("action")
+        if a == "show":
+            hub.state.forced = (p["screen"], time.time() + 15)
+        elif a == "stop_preview":
+            hub.state.forced = None
+        elif a == "test_alert":
+            from .state import Alert
+
+            hub.state.push_alert(Alert("phone", "bell", None, "Pixel Hub", "This is a test alert"))
+        elif a == "scan":
+            try:
+                return jresp({"ok": True, "devices": await scan()})
+            except Exception as exc:  # noqa: BLE001
+                return jresp({"ok": False, "error": f"Bluetooth scan failed: {exc}"})
+        elif a == "screen_on":
+            await hub.display.power(True)
+        elif a == "screen_off":
+            await hub.display.power(False)
+        elif a == "check_calendar":
+            hub.calendar.check_now()
+        elif a == "test_alarm":
+            hub.calendar.test_alarm()
+        elif a == "dismiss_alarm":
+            hub.calendar.dismiss()
+        elif a == "snooze_alarm":
+            hub.calendar.snooze()
+        elif a == "new_phone_key":
+            cfg = json.loads(json.dumps(hub.cfg))
+            cfg["phone"]["key"] = secrets.token_urlsafe(12)
+            hub.update_config(C.masked(cfg))
+        elif a == "clear_unread":
+            hub.state.clear()
+        else:
+            raise web.HTTPBadRequest(text=f"unknown action {a!r}")
+        hub.state.poke()
+        return jresp({"ok": True})
+
+    async def render_update(request):
+        p = await request.json() if request.content_type == "application/json" else dict(await request.post())
+        update_render(hub.state, p, source="api")
+        return jresp({"ok": True})
+
+    async def cal_client(request):
+        text = await request.text()
+        try:
+            CalendarService.save_client_file(text)
+        except (ValueError, json.JSONDecodeError) as exc:
+            return jresp({"ok": False, "error": str(exc)}, 400)
+        hub.calendar._status()
+        return jresp({"ok": True})
+
+    async def cal_connect(request):
+        async def go():
+            try:
+                await hub.calendar.connect()
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Google sign-in failed: %s", exc)
+                hub.calendar._status(message=f"Sign-in failed: {exc}", connecting=False)
+
+        asyncio.create_task(go())
+        return jresp({"ok": True})
+
+    async def cal_disconnect(request):
+        hub.calendar.disconnect()
+        return jresp({"ok": True})
+
+    app = web.Application(middlewares=[guard], client_max_size=1024 ** 2)
+    app.router.add_get("/", index)
+    app.router.add_static("/static/", STATIC)
+    app.router.add_get("/extras/blender_pixelhub.py", blender_addon)
+    app.router.add_get("/api/meta", meta)
+    app.router.add_get("/api/config", get_config)
+    app.router.add_post("/api/config", post_config)
+    app.router.add_get("/api/state", get_state)
+    app.router.add_get("/api/frame.png", frame_png)
+    app.router.add_get("/api/screen/{name}.png", screen_png)
+    app.router.add_get("/api/icon/{name}.png", icon_png)
+    app.router.add_post("/api/action", action)
+    app.router.add_post("/api/render", render_update)
+    app.router.add_post("/api/calendar/client", cal_client)
+    app.router.add_post("/api/calendar/connect", cal_connect)
+    app.router.add_post("/api/calendar/disconnect", cal_disconnect)
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", port).start()

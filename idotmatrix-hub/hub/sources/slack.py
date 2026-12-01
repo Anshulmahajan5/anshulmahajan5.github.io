@@ -20,7 +20,6 @@ from ..state import Alert, HubState
 
 log = logging.getLogger("hub.slack")
 
-SLACK_RED = (224, 30, 90)
 IGNORED_SUBTYPES = {
     "message_changed", "message_deleted", "channel_join", "channel_leave",
     "bot_message", "channel_topic", "channel_purpose", "channel_name",
@@ -32,7 +31,7 @@ class SlackWatcher:
     def __init__(self, state: HubState, cfg: dict) -> None:
         self.state = state
         self.cfg = cfg
-        self.color = tuple(cfg.get("color", SLACK_RED))
+        self.color = (170, 70, 235)
         self.clear_after = float(cfg.get("clear_after_minutes", 30)) * 60
         self.notify_dms = cfg.get("notify_dms", True)
         self.notify_mentions = cfg.get("notify_mentions", True)
@@ -112,9 +111,9 @@ class SlackWatcher:
         if is_dm and self.notify_dms:
             header = "DM"
         elif mentioned and self.notify_mentions:
-            header = "@YOU"
+            header = "MENTION"
         elif here or keyword:
-            header = "SLACK"
+            header = "KEYWORD"
         else:
             return
 
@@ -123,7 +122,7 @@ class SlackWatcher:
         sender = await self.name_of(user)
         body = await self.clean_text(text) or "(attachment)"
         log.info("slack %s from %s: %s", header, sender, body[:80])
-        self.state.push_alert(Alert(header, "slack", self.color, sender, body))
+        self.state.push_alert(Alert("slack", "slack", None, sender, body))
 
     # ---- main ----------------------------------------------------------
     async def run(self) -> None:
@@ -157,7 +156,7 @@ class SlackWatcher:
 
 async def run(state: HubState, cfg: dict) -> None:
     if not cfg.get("user_token", "").startswith("xoxp-") or not cfg.get("app_token", "").startswith("xapp-"):
-        log.error("slack: need user_token (xoxp-...) and app_token (xapp-...) in config.toml")
+        log.error("slack: need a User token (xoxp-...) and an App token (xapp-...) - see Connections tab")
         return
     while True:
         try:
