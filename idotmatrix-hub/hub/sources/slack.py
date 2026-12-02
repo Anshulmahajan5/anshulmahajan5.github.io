@@ -130,12 +130,13 @@ class SlackWatcher:
         from slack_sdk.socket_mode.response import SocketModeResponse
         from slack_sdk.web.async_client import AsyncWebClient
 
-        self.web = AsyncWebClient(token=self.cfg["user_token"])
+        self.web = AsyncWebClient(token=self.cfg["user_token"].strip())
         auth = await self.web.auth_test()
         self.me = auth["user_id"]
         log.info("slack: signed in as %s in workspace %s", auth.get("user"), auth.get("team"))
+        self.who = f"@{auth.get('user')} in {auth.get('team')}"
 
-        client = SocketModeClient(app_token=self.cfg["app_token"], web_client=self.web)
+        client = SocketModeClient(app_token=self.cfg["app_token"].strip(), web_client=self.web)
 
         async def listener(c, req) -> None:
             # Always ack first so Slack doesn't retry.
@@ -149,18 +150,53 @@ class SlackWatcher:
         client.socket_mode_request_listeners.append(listener)
         await client.connect()
         log.info("slack: listening for DMs and mentions (Socket Mode)")
+        self.state.status("slack", True, f"Connected as {self.who}. Listening for DMs and mentions.")
         while True:  # client reconnects by itself; we just expire old items
             await asyncio.sleep(30)
             self.refresh_count()
 
 
+def token_problem(cfg: dict) -> str | None:
+    """Plain-English explanation of what's wrong with the pasted tokens, if anything."""
+    user, app = (cfg.get("user_token") or "").strip(), (cfg.get("app_token") or "").strip()
+    if not user and not app:
+        return "Not set up yet: follow the 4 steps below to create your Slack app and paste its two tokens."
+    if user.startswith("xoxb-"):
+        return ("The User token box has a Bot token (xoxb-). Use the 'User OAuth Token' (starts with xoxp-) "
+                "from OAuth & Permissions.")
+    if not user.startswith("xoxp-"):
+        return "User token missing or wrong: it must start with xoxp- (OAuth & Permissions -> User OAuth Token)."
+    if app.startswith(("xoxb-", "xoxp-")):
+        return "The App token box has an OAuth token. Use the App-Level Token (starts with xapp-)."
+    if not app.startswith("xapp-"):
+        return ("App token missing or wrong: it must start with xapp- (Basic Information -> App-Level Tokens, "
+                "scope connections:write).")
+    return None
+
+
+HINTS = {
+    "invalid_auth": "Slack rejected the token - copy it again, or reinstall the app (Install App -> Reinstall).",
+    "token_revoked": "That token was revoked - reinstall the app and paste the new User OAuth Token.",
+    "not_allowed_token_type": "Wrong token type in one of the boxes - User token = xoxp-, App token = xapp-.",
+    "missing_scope": "The app is missing a permission - recreate it from the manifest below, then reinstall.",
+    "invalid_app_token": "The App token (xapp-) is wrong - generate one with scope connections:write.",
+}
+
+
 async def run(state: HubState, cfg: dict) -> None:
-    if not cfg.get("user_token", "").startswith("xoxp-") or not cfg.get("app_token", "").startswith("xapp-"):
-        log.error("slack: need a User token (xoxp-...) and an App token (xapp-...) - see Connections tab")
+    problem = token_problem(cfg)
+    if problem:
+        log.error("slack: %s", problem)
+        state.status("slack", False, problem)
         return
     while True:
         try:
             await SlackWatcher(state, cfg).run()
         except Exception as exc:  # noqa: BLE001
+            text = str(exc)
+            hint = next((h for code, h in HINTS.items() if code in text), "")
+            if "socket" in text.lower() and "mode" in text.lower():
+                hint = "Turn on Socket Mode for the app (Settings -> Socket Mode), or recreate it from the manifest."
             log.warning("slack: connection problem: %s (retrying in 60 s)", exc)
+            state.status("slack", False, (hint or f"Connection problem: {text}") + " Retrying in 60 s.")
             await asyncio.sleep(60)

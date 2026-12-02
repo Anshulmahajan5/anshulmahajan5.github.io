@@ -552,6 +552,35 @@ def card_alarm(alarm: dict, now: datetime, color, hour24=True, opts=None):
     return img
 
 
+def effect_preview(style: int, colors: list, t: float) -> Image.Image:
+    """Rough still of a built-in frame animation (the frame draws the real thing)."""
+    import colorsys
+    import random
+
+    img = Image.new("RGB", (SIZE, SIZE), BLACK)
+    d = ImageDraw.Draw(img)
+    rnd = random.Random(int(t))
+    cols = [tuple(c) for c in colors] or [WHITE]
+    if style in (1, 6, 2):
+        if style == 2:
+            hue = (t / 20) % 1
+            bg = tuple(int(c * 60) for c in colorsys.hsv_to_rgb(hue, 1, 1))
+            d.rectangle((0, 0, SIZE - 1, SIZE - 1), fill=bg)
+        n = 70 if style == 1 else 260
+        for _ in range(n):
+            c = WHITE if style == 2 else rnd.choice(cols)
+            d.point((rnd.randrange(SIZE), rnd.randrange(SIZE)), fill=c)
+        return img
+    for x in range(SIZE):
+        for y in range(SIZE):
+            pos = {0: y, 3: x, 4: x + y, 5: x - y}.get(style, x) / (SIZE * (2 if style in (4, 5) else 1))
+            r, g, b = colorsys.hsv_to_rgb((pos + t / 10) % 1, 1, 1)
+            if style == 5 and (x + y + int(t * 3)) % 6:
+                continue
+            d.point((x, y), fill=(int(r * 255), int(g * 255), int(b * 255)))
+    return img
+
+
 def card_text(lines: list[tuple[str, tuple]], color=(60, 200, 90)):
     img, d = card(color)
     top = (SIZE - len(lines) * 7 + 2) // 2

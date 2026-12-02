@@ -67,15 +67,19 @@ async def run_account(state: HubState, acct: dict, key: str) -> None:
             uids, fresh = await asyncio.to_thread(_check, acct, known)
             known = uids
             state.set_count(key, label, len(uids), color, icon="mail")
+            state.status(key, True, f"{acct['username']}: connected, {len(uids)} unread")
             for sender, subject in fresh:
                 log.info("%s: new mail from %s: %s", label, sender, subject)
                 state.push_alert(Alert("mail", "mail", None, sender, subject, badge=len(uids)))
             await asyncio.sleep(interval)
         except imaplib.IMAP4.error as exc:
             log.error("%s: IMAP login/command error: %s (check username/app password)", label, exc)
+            state.status(key, False, f"{acct.get('username')}: login failed ({exc}). For Gmail use an App Password, "
+                                     "not your normal password.")
             await asyncio.sleep(600)
         except Exception as exc:  # noqa: BLE001
             log.warning("%s: mail check failed: %s (retrying in 2 min)", label, exc)
+            state.status(key, False, f"{acct.get('username')}: can't reach the mail server ({exc}). Retrying.")
             await asyncio.sleep(120)
 
 

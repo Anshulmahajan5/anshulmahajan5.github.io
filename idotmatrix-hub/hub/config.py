@@ -122,6 +122,16 @@ DEFAULTS: dict = {
         "alert_seconds": 20,
         "refresh_seconds": 2,
         "meeting_window_minutes": 15,
+        # When nothing is going on: the frame's own built-in animations (no image uploads)
+        # or your own GIF (uploaded once, then the frame loops it by itself).
+        "idle_animation": {
+            "source": "effect",          # off | effect | gif
+            "effect": 1,                 # see EFFECTS
+            "colors": ["#ff2d75", "#00c8ff", "#ffd000", "#28d75a"],
+            "when": "mix",               # mix (animation, then clock/PC screens) | only
+            "anim_minutes": 5,
+            "start_after_minutes": 2,
+        },
         "colors": {},
         "screen_opts": {sid: {o[0]: o[3] for o in opts} for sid, opts in SCREEN_OPTIONS.items()},
         "quiet": {"enabled": True, "start": "23:30", "end": "07:00", "brightness": 10, "alerts": False},
@@ -171,6 +181,16 @@ DEFAULTS: dict = {
     "system": {"keep_awake": True, "open_browser": True, "ui_port": 8766,
                "performance": "eco", "low_priority": True},
 }
+
+EFFECTS = [
+    (1, "Sparkles on black (gentlest - most LEDs off)"),
+    (5, "Rainbow sweep on black"),
+    (6, "Color sparkles"),
+    (2, "White sparkles, color fade"),
+    (0, "Rainbow - horizontal (all LEDs on)"),
+    (3, "Rainbow - vertical (all LEDs on)"),
+    (4, "Rainbow - diagonal (all LEDs on)"),
+]
 
 UPDATE_MODES = {"gentle": 15, "balanced": 6, "live": 2}  # min seconds between routine frame updates
 

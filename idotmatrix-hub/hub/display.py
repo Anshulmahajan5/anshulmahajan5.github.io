@@ -80,6 +80,37 @@ class Display:
         self._last = key if ok else None
         return ok
 
+    async def show_effect(self, style: int, colors: list) -> bool:
+        """Frame's own built-in animation: it animates by itself, no images sent."""
+        cols = [tuple(int(c) for c in rgb) for rgb in colors][:7]
+        while len(cols) < 2:
+            cols.append((255, 255, 255))
+        key = f"effect:{style}:{cols}"
+        if key == self._last:
+            return False
+        async with self._lock:
+            ok = await self._effect(int(style) % 7, cols)
+        self._last = key if ok else None
+        return ok
+
+    async def show_gif(self, data: bytes) -> bool:
+        """Upload an animated GIF once; the frame then loops it by itself."""
+        key = "gif:" + hashlib.sha1(data).hexdigest()
+        if key == self._last:
+            return False
+        async with self._lock:
+            ok = await self._gif(data)
+        if ok:
+            self._record_write()
+        self._last = key if ok else None
+        return ok
+
+    async def _effect(self, style, cols) -> bool:
+        return True
+
+    async def _gif(self, data: bytes) -> bool:
+        return True
+
     def _record_write(self) -> None:
         w = self.state.writes
         w.append(time.time())
@@ -204,6 +235,29 @@ class BleDisplay(Display):
         async with self._lock:
             await Common().setTime(n.year, n.month, n.day, n.hour, n.minute, n.second)
         self._synced = time.time()
+
+    async def _effect(self, style, cols) -> bool:
+        if not self.connected:
+            return False
+        from idotmatrix import Effect
+
+        if await Effect().setMode(style, cols) is False:
+            return False
+        self._image_mode = False
+        return True
+
+    async def _gif(self, data: bytes) -> bool:
+        if not self.connected:
+            return False
+        from idotmatrix import Gif
+
+        path = self._tmp.replace("frame.png", "idle.gif")
+        with open(path, "wb") as f:
+            f.write(data)
+        if await Gif().uploadUnprocessed(path) is False:
+            return False
+        self._image_mode = False
+        return True
 
     async def _native_clock(self, style, show_date, hour24, rgb) -> bool:
         if not self.connected:

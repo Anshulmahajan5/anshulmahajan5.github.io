@@ -20,6 +20,14 @@ You choose the order in **Screens → What wins the screen**. Every screen has a
 - **Weather + PC:** pick which rows to show.
 - **Clock:** can use the frame's built-in clock.
 
+## When nothing is going on
+
+After a few quiet minutes the frame can play an **animation**, either on its own or alternating with the clock, weather and PC screens. Set this up in *Screens → When nothing is going on*.
+- **The frame's built-in animations** (sparkles, rainbows) in your colors. The frame draws them itself, so **no images are sent**.
+- **Your own GIF:** any GIF or PNG, resized to 32×32 automatically. It's sent once, and then the frame loops it by itself.
+
+The animated gallery inside the iDotMatrix phone app lives in that app's own online library, which other programs can't read. The frame's built-in effects and your own GIFs work.
+
 ## Frame care (longer LED life)
 
 - **Update limit.** Clock, weather, PC, music and render screens update at most every **15 s (Gentle)**, 6 s (Balanced) or 2 s (Live). Alarms and new messages are always instant, and an unchanged image is never re-sent. In testing, one minute of music took 4 updates in Gentle mode instead of 30. The frame may save every image to its memory, so fewer updates is safer.
@@ -90,6 +98,15 @@ All of these are also in the control panel, next to the settings they belong to.
 - **Other apps/scripts:** `POST http://127.0.0.1:8766/api/render {"name":"KeyShot","progress":0.4,"eta":600}`.
 - **Music:** works on Windows (anything in the volume pop-up), Mac (Spotify / Apple Music) and Linux (install `playerctl`).
 - **GPU usage:** NVIDIA cards only.
+
+## If something isn't working
+
+Every source shows a status line in **Connections**, either a green ✅ or a ⚠️ with the reason and the fix. For example:
+- "The User token box has a Bot token (xoxb-)…"
+- "Can't reach open-meteo.com; check internet, VPN or firewall"
+- "Login failed. For Gmail use an App Password…"
+
+The **Logs** tab has the details.
 
 ## Your data
 

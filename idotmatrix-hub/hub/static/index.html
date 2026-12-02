@@ -137,6 +137,27 @@
         </div>
       </div>
     </div>
+    <div class="card" style="margin-bottom:16px">
+      <h3>When nothing is going on</h3>
+      <p class="help">Play an animation when there are no alerts, music, meetings or renders. The frame's
+        <b>built-in animations</b> are drawn by the frame itself, so nothing is uploaded and they're the kindest choice for the frame.
+        Or use <b>your own GIF</b>: it's uploaded once and then loops on the frame by itself.</p>
+      <div class="grid2">
+        <div id="anim-form"></div>
+        <div style="text-align:center">
+          <div class="led" style="width:200px;height:200px;padding:8px"><img id="anim-preview" class="px" style="width:184px;height:184px" alt=""></div>
+          <div class="controls">
+            <button class="btn" id="anim-play">Play on frame (15 s)</button>
+          </div>
+          <div id="gif-box" style="margin-top:12px;text-align:left">
+            <label class="f wide"><span>Your GIF<small>Any GIF or PNG. It's resized to 32×32 automatically.
+              Pixel-art GIFs made for 32×32 look best.</small></span>
+              <input type="file" id="gif-file" accept="image/gif,image/png"></label>
+            <button class="btn small danger" id="gif-clear">Remove GIF</button>
+          </div>
+        </div>
+      </div>
+    </div>
     <div class="grid2" style="margin-bottom:16px">
       <div class="card">
         <h3>What wins the screen</h3>

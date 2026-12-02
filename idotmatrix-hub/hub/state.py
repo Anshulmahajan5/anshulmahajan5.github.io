@@ -63,10 +63,21 @@ class HubState:
         self.frame_mode: dict = {}
         self.writes = collections.deque(maxlen=200_000)
         self.render_tracker = None
+        self.source_status: dict[str, dict] = {}  # shown in the control panel
         self.changed = asyncio.Event()
 
     def poke(self) -> None:
         self.changed.set()
+
+    def status(self, name: str, ok: bool, message: str) -> None:
+        """Human-readable health of a source (e.g. "Connected as @anshul")."""
+        import time as _t
+
+        self.source_status[name] = {"ok": ok, "message": message, "time": _t.time()}
+
+    def set_weather(self, weather: dict) -> None:
+        self.weather = weather
+        self.poke()
 
     # ---- counters / statuses -------------------------------------------
     def set_count(self, key, label, count, color, icon="bell", ttl=None) -> None:

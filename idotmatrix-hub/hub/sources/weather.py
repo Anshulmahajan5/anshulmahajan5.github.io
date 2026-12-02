@@ -8,6 +8,7 @@ import logging
 import aiohttp
 
 from ..state import HubState
+from ..system import http_session
 
 log = logging.getLogger("hub.weather")
 
@@ -29,13 +30,17 @@ async def _resolve_location(session: aiohttp.ClientSession, cfg: dict) -> tuple[
     hit = data["results"][0]
     log.info("weather: %s -> %s, %s (%.3f, %.3f)", city, hit.get("name"), hit.get("country"),
              hit["latitude"], hit["longitude"])
+    _place[0] = ", ".join(x for x in (hit.get("name"), hit.get("country")) if x)
     return hit["latitude"], hit["longitude"]
+
+
+_place = [""]
 
 
 async def run(state: HubState, cfg: dict) -> None:
     unit = cfg.get("unit", "C").upper()
     interval = max(300, int(cfg.get("refresh_minutes", 15)) * 60)
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
+    async with http_session() as session:
         lat = lon = None
         while True:
             try:
@@ -57,10 +62,21 @@ async def run(state: HubState, cfg: dict) -> None:
                     "unit": unit,
                 })
                 log.info("weather: %s°%s code=%s", cur["temperature_2m"], unit, cur["weather_code"])
+                from datetime import datetime
+
+                state.status("weather", True, f"{_place[0] or 'Your location'}: {cur['temperature_2m']}°{unit} "
+                                              f"(updated {datetime.now():%H:%M})")
                 await asyncio.sleep(interval)
             except ValueError as exc:
                 log.error("%s", exc)
+                state.status("weather", False, str(exc).replace("weather: ", "") + " - check the spelling, or set latitude/longitude")
                 return
             except Exception as exc:  # noqa: BLE001
                 log.warning("weather fetch failed: %s (retrying in 2 min)", exc)
+                hint = ""
+                if "CERTIFICATE" in str(exc).upper():
+                    hint = " - HTTPS certificate problem; run 'pip install --upgrade certifi'"
+                elif "connect" in str(exc).lower() or "name" in str(exc).lower():
+                    hint = " - can't reach open-meteo.com; check internet, VPN or firewall"
+                state.status("weather", False, f"Can't get weather: {exc}{hint}. Retrying in 2 min.")
                 await asyncio.sleep(120)

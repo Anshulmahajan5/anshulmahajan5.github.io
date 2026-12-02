@@ -126,3 +126,25 @@ def user_idle_seconds() -> float | None:
     except Exception as exc:  # noqa: BLE001
         log.debug("idle detection failed: %s", exc)
     return None
+
+
+def http_session(timeout: float = 20):
+    """aiohttp session that works on more networks.
+
+    - trust_env: uses the computer's proxy settings (offices, VPNs, security software)
+    - certifi: bundled HTTPS certificates (fixes CERTIFICATE_VERIFY_FAILED, common with
+      the python.org installer on macOS)
+    """
+    import ssl
+
+    import aiohttp
+
+    ctx = ssl.create_default_context()  # the computer's own certificates (+ SSL_CERT_FILE)
+    try:
+        import certifi
+
+        ctx.load_verify_locations(cafile=certifi.where())  # plus the bundled ones
+    except Exception:  # noqa: BLE001
+        pass
+    return aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout), trust_env=True,
+                                 connector=aiohttp.TCPConnector(ssl=ctx))

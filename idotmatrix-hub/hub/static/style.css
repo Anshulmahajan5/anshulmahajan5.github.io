@@ -234,3 +234,10 @@ ul.tips li { margin-bottom: 4px; }
 .tile .opts label.f .switch { justify-self: start; }
 .tile .opts .none { color: var(--dim); font-size: 13px; }
 .tile .ft > span { display: flex; gap: 6px; }
+
+/* ---------- v4: source status ---------- */
+.srcstatus { margin: 2px 0 8px; font-size: 13px; }
+.srcstatus .srcok { color: #9ff0b4; }
+.srcstatus .srcbad { color: #ffd27a; background: #2a2108; border: 1px solid #5a4a12; border-radius: 8px; padding: 6px 10px; }
+.srcstatus .srcoff { color: var(--dim); }
+.slack-steps p { margin: 6px 0; font-size: 13.5px; color: var(--soft); }

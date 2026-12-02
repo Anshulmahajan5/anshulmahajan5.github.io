@@ -1,6 +1,7 @@
 idotmatrix>=0.0.9
 pillow>=10.0
 aiohttp>=3.9
+certifi
 slack_sdk>=3.27
 psutil>=5.9
 google-api-python-client>=2.100

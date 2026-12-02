@@ -72,6 +72,8 @@ class Hub:
 
     def _clear_source(self, name: str) -> None:
         s = self.state
+        for k in [k for k in s.source_status if k == name or k.startswith(name + ":")]:
+            del s.source_status[k]
         if name == "weather":
             s.weather = None
         elif name == "pc":

@@ -82,6 +82,7 @@ async def start_web(hub, port: int) -> None:
                                     "choices": o[4], "help": o[5] if len(o) > 5 else ""} for o in v]
                                for k, v in C.SCREEN_OPTIONS.items()},
             "update_modes": C.UPDATE_MODES,
+            "effects": C.EFFECTS,
             "default_colors": {k: rgb_hex(v) for k, v in DEFAULT_COLORS.items()},
             "lan_ip": lan_ip(),
             "platform": sys.platform,
@@ -124,6 +125,8 @@ async def start_web(hub, port: int) -> None:
             "logs": [line for line in hub.logs.lines if line["t"] > since][-150:],
             "sources": {k: not v[0].done() for k, v in hub.tasks.items()},
             "self_usage": s.self_usage,
+            "source_status": s.source_status,
+            "has_idle_gif": (C.DATA_DIR / "idle.gif").exists(),
             "priority": hub.priority,
             "frame_mode": s.frame_mode,
             "writes": {"hour": sum(1 for w in s.writes if w > t - 3600),
@@ -201,6 +204,60 @@ async def start_web(hub, port: int) -> None:
         hub.state.poke()
         return jresp({"ok": True})
 
+    async def idle_gif_upload(request):
+        """Any GIF/PNG -> 32x32 animated GIF the frame can loop by itself."""
+        import io
+
+        from PIL import Image, ImageSequence
+
+        raw = await request.read()
+        if len(raw) > 8 * 1024 * 1024:
+            return jresp({"ok": False, "error": "File is too big (max 8 MB)."}, 400)
+        try:
+            src = Image.open(io.BytesIO(raw))
+            frames, durations = [], []
+            for i, fr in enumerate(ImageSequence.Iterator(src)):
+                if i >= 64:
+                    break
+                fr = fr.convert("RGBA")
+                bg = Image.new("RGBA", fr.size, (0, 0, 0, 255))
+                fr = Image.alpha_composite(bg, fr).convert("RGB")
+                # pixel art stays crisp; bigger pictures are scaled smoothly
+                method = Image.NEAREST if max(fr.size) <= 128 else Image.LANCZOS
+                frames.append(fr.resize((32, 32), method))
+                durations.append(max(40, int(fr.info.get("duration") or src.info.get("duration") or 100)))
+        except Exception as exc:  # noqa: BLE001
+            return jresp({"ok": False, "error": f"Not a picture Pixel Hub can read ({exc})."}, 400)
+        out = io.BytesIO()
+        frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=durations,
+                       loop=0, optimize=True, disposal=2)
+        data = out.getvalue()
+        if len(data) > 120_000:
+            return jresp({"ok": False, "error": "That animation is too big for the frame. Try a shorter one (fewer frames)."}, 400)
+        C.DATA_DIR.mkdir(exist_ok=True)
+        (C.DATA_DIR / "idle.gif").write_bytes(data)
+        hub.state.poke()
+        return jresp({"ok": True, "frames": len(frames), "bytes": len(data)})
+
+    async def idle_gif_get(request):
+        p = C.DATA_DIR / "idle.gif"
+        if not p.exists():
+            raise web.HTTPNotFound()
+        return web.FileResponse(p, headers={"Cache-Control": "no-store"})
+
+    async def idle_gif_clear(request):
+        (C.DATA_DIR / "idle.gif").unlink(missing_ok=True)
+        return jresp({"ok": True})
+
+    async def effect_png(request):
+        from . import render as R
+
+        anim = hub.cfg["display"].get("idle_animation", {})
+        style = int(request.match_info["style"])
+        cols = [C.hex_to_rgb(c) for c in anim.get("colors") or ["#ff2d75", "#00c8ff"]]
+        return web.Response(body=png_bytes(R.effect_preview(style, cols, time.time())),
+                            content_type="image/png", headers={"Cache-Control": "no-store"})
+
     async def render_update(request):
         p = await request.json() if request.content_type == "application/json" else dict(await request.post())
         update_render(hub.state, p, source="api")
@@ -243,6 +300,10 @@ async def start_web(hub, port: int) -> None:
     app.router.add_get("/api/icon/{name}.png", icon_png)
     app.router.add_post("/api/action", action)
     app.router.add_post("/api/render", render_update)
+    app.router.add_post("/api/idle_gif", idle_gif_upload)
+    app.router.add_get("/api/idle_gif.gif", idle_gif_get)
+    app.router.add_post("/api/idle_gif/clear", idle_gif_clear)
+    app.router.add_get("/api/effect/{style}.png", effect_png)
     app.router.add_post("/api/calendar/client", cal_client)
     app.router.add_post("/api/calendar/connect", cal_connect)
     app.router.add_post("/api/calendar/disconnect", cal_disconnect)

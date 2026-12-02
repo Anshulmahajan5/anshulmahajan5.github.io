@@ -18,7 +18,7 @@ import time
 from datetime import datetime, timedelta
 
 from . import render as R
-from .config import UPDATE_MODES, hex_to_rgb
+from .config import DATA_DIR, UPDATE_MODES, hex_to_rgb
 from .demo import render_demo
 from .display import Display
 from .state import Alert, HubState
@@ -27,6 +27,7 @@ from .system import user_idle_seconds
 log = logging.getLogger("hub.screens")
 
 IDLE_ORDER = ["clock", "weather_pc", "pc", "apps", "notifications", "unread"]
+GIF_PATH = DATA_DIR / "idle.gif"
 URGENT = {"alarm", "mail", "slack", "phone"}
 
 
@@ -57,6 +58,17 @@ class Director:
         self.last_screen = ""
         self.idle_secs: float | None = None
         self.idle_checked = 0.0
+        self.last_activity = time.time()  # last time something other than idle screens showed
+        self._gif: tuple[float, bytes] | None = None
+
+    def idle_gif(self) -> bytes | None:
+        try:
+            m = GIF_PATH.stat().st_mtime
+        except OSError:
+            return None
+        if not self._gif or self._gif[0] != m:
+            self._gif = (m, GIF_PATH.read_bytes())
+        return self._gif[1]
 
     def colors(self, cfg: dict) -> dict:
         c = dict(R.DEFAULT_COLORS)
@@ -99,6 +111,8 @@ class Director:
 
         name, img = self.pick(cfg, now, quiet)
         urgent = name in URGENT
+        if name.split()[0] not in IDLE_ORDER and not name.startswith("animation"):
+            self.last_activity = t
 
         # --- power + brightness -------------------------------------------
         off = (away and care.get("away_action") == "off") or (quiet and care.get("night_action") == "off")
@@ -123,6 +137,27 @@ class Director:
         if want != self.brightness:
             await self.display.set_brightness(want)
             self.brightness = want
+
+        # --- idle animation: built-in effect (no uploads) or your GIF (uploaded once) ----
+        if name.startswith("animation"):
+            anim = cfg["display"].get("idle_animation", {})
+            gif = self.idle_gif() if anim.get("source") == "gif" else None
+            if gif:
+                await self.display.show_gif(gif)
+                from io import BytesIO
+
+                from PIL import Image
+
+                preview = Image.open(BytesIO(gif)).convert("RGB")
+            else:
+                cols = [hex_to_rgb(c) for c in anim.get("colors") or ["#ff2d75", "#00c8ff"]]
+                style = int(anim.get("effect", 1))
+                await self.display.show_effect(style, cols)
+                preview = R.effect_preview(style, cols, t)
+            self.state.screen = name
+            self.state.frame_png = R_png(preview)
+            self.last_screen = "animation"
+            return
 
         # --- built-in clock: no image uploads at all -----------------------
         if name == "clock" and cfg["display"]["screen_opts"].get("clock", {}).get("native"):
@@ -153,6 +188,8 @@ class Director:
 
         if self.state.forced and t < self.state.forced[1]:
             name = self.state.forced[0]
+            if name == "animation":
+                return "animation (preview)", None
             return f"{name} (preview)", render_demo(name, colors, h24, now, opts)
 
         for item in d["priority"]:
@@ -243,6 +280,20 @@ class Director:
             avail.append(name)
         if not avail:
             avail = ["clock"]
+
+        # Nothing going on for a while -> animation (alone, or alternating with the screens above)
+        anim = d.get("idle_animation", {})
+        src = anim.get("source", "off")
+        wait = 60 * float(anim.get("start_after_minutes", 2))
+        quiet_for = t - self.last_activity
+        if src != "off" and quiet_for >= wait and (src == "effect" or self.idle_gif()):
+            if anim.get("when") == "only":
+                return "animation", None
+            anim_s = 60 * float(anim.get("anim_minutes", 5))
+            rot_s = len(avail) * max(5, int(d.get("idle_seconds", 20)))
+            if (quiet_for - wait) % (anim_s + rot_s) < anim_s:
+                return "animation", None
+
         if t >= self.idle_switch:
             self.idle_idx += 1
             self.idle_switch = t + max(5, int(d.get("idle_seconds", 20)))

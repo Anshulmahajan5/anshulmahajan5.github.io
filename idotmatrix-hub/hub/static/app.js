@@ -187,6 +187,9 @@ function renderDashboard() {
     if (!$("#d-wicon").src.endsWith(src)) $("#d-wicon").src = src;
     $("#d-temp").textContent = `${Math.round(w.temp)}°${w.unit || "C"}`;
     $("#d-cond").textContent = WEATHER_WORD[ic];
+  } else {
+    const ws = (ST.source_status || {}).weather;
+    $("#d-cond").textContent = !CFG.weather.enabled ? "Weather off" : ws && !ws.ok ? "Weather problem: see Connections" : "Getting weather…";
   }
 
   // alarm
@@ -198,7 +201,9 @@ function renderDashboard() {
   const sn = ST.unread.filter((r) => r.key === "slack").reduce((a, r) => a + Number(r.value), 0);
   $("#d-slack").classList.toggle("muted", !CFG.slack.enabled);
   $("#d-slack-m").textContent = sl ? "• " + ago(sl.time) : (CFG.slack.enabled ? "" : "• off");
-  $("#d-slack-t").innerHTML = sl ? `<b style="color:#fff">${esc(sl.sender)}</b>&nbsp; ${esc(sl.text)}` : "No new messages";
+  const sst = (ST.source_status || {}).slack;
+  $("#d-slack-t").innerHTML = sl ? `<b style="color:#fff">${esc(sl.sender)}</b>&nbsp; ${esc(sl.text)}`
+    : (CFG.slack.enabled && sst && !sst.ok ? "Not connected: see Connections → Slack" : "No new messages");
   $("#d-slack-n").hidden = !sn;
   $("#d-slack-n").textContent = sn;
 
@@ -268,6 +273,18 @@ function renderDashboard() {
   $("#screen-name").textContent = (ST.screen || "-").replace("_", " + ").toUpperCase();
 }
 
+function renderSourceStatus() {
+  const st = ST.source_status || {};
+  $$("[data-src]").forEach((el) => {
+    const key = el.dataset.src;
+    const rows = Object.entries(st).filter(([k]) => k === key || k.startsWith(key + ":"));
+    const enabled = getPath(CFG, key + ".enabled");
+    if (!enabled) { el.innerHTML = `<span class="srcoff">Turned off</span>`; return; }
+    el.innerHTML = rows.length ? rows.map(([, v]) =>
+      `<div class="${v.ok ? "srcok" : "srcbad"}">${v.ok ? "✅" : "⚠️"} ${esc(v.message)}</div>`).join("")
+      : `<span class="srcoff">Starting…</span>`;
+  });
+}
 function renderCare() {
   const w = ST.writes || {};
   $("#cs-hour").textContent = w.hour ?? "-";
@@ -426,7 +443,23 @@ function buildApps() {
     apps.splice(+b.dataset.delApp, 1); scheduleSave(); buildApps();
   }));
 }
+let animPrevAt = 0;
+function renderAnimPreview(force = false) {
+  if (!$("#tab-screens").classList.contains("active") && !force) return;
+  if (!force && Date.now() - animPrevAt < 2500) return;
+  animPrevAt = Date.now();
+  const a = CFG.display.idle_animation || {};
+  const img = $("#anim-preview");
+  $("#gif-box").style.display = a.source === "gif" ? "" : "none";
+  if (a.source === "gif") {
+    if (ST && ST.has_idle_gif) { if (!img.src.includes("idle_gif")) img.src = "/api/idle_gif.gif?t=" + Date.now(); }
+    else img.removeAttribute("src");
+  } else {
+    img.src = `/api/effect/${a.effect ?? 1}.png?t=` + Date.now();
+  }
+}
 const RERENDER = {
+  anim() { setTimeout(() => renderAnimPreview(true), 500); },
   tiles() {
     $$("#gallery .tile").forEach((t) => {
       const on = !!getPath(CFG, SCREEN_TOGGLE[t.dataset.screen]);
@@ -456,6 +489,17 @@ settings:
   socket_mode_enabled: true
   token_rotation_enabled: false`;
 
+function slackCreateUrl() {
+  const manifest = {
+    display_information: { name: "LED Frame Hub" },
+    oauth_config: { scopes: { user: ["im:history", "mpim:history", "channels:history", "groups:history", "users:read"] } },
+    settings: {
+      event_subscriptions: { user_events: ["message.im", "message.mpim", "message.channels", "message.groups"] },
+      socket_mode_enabled: true, token_rotation_enabled: false,
+    },
+  };
+  return "https://api.slack.com/apps?new_app=1&manifest_json=" + encodeURIComponent(JSON.stringify(manifest));
+}
 function copyBtn(text) {
   return `<button class="btn small" data-copy="${esc(text)}">Copy</button>`;
 }
@@ -490,6 +534,7 @@ function buildForms() {
   ].join(""));
 
   fillForm("#weather-form", [
+    `<div class="srcstatus" data-src="weather"></div>`,
     field("weather.enabled", "Show weather", "bool"),
     field("weather.city", "City", "text", { placeholder: "Mumbai" }),
     field("weather.latitude", "Latitude (optional)", "num", { nullable: true, step: "any", help: "Overrides city" }),
@@ -536,6 +581,7 @@ function buildForms() {
   -d '{"name":"KeyShot","status":"done"}'</pre></details>`);
 
   fillForm("#mail-form", [
+    `<div class="srcstatus" data-src="mail"></div>`,
     field("mail.enabled", "Watch email", "bool"),
     field("mail.poll_seconds", "Check every (seconds)", "num", { min: 20, max: 900 }),
   ].join("") + `<div id="mail-accounts" style="margin-top:10px"></div>
@@ -553,6 +599,16 @@ function buildForms() {
   buildPhoneForm();
 
   fillForm("#slack-form", [
+    `<div class="srcstatus" data-src="slack"></div>
+     <div class="slack-steps">
+       <p><b>1.</b> <a class="btn small primary" target="_blank" rel="noopener" href="${slackCreateUrl()}">Create my Slack app</a>
+         &nbsp;choose your workspace → <i>Next</i> → <i>Create</i>.</p>
+       <p><b>2.</b> In the app page: <i>Basic Information → App-Level Tokens → Generate Token and Scopes</i>,
+         name it <code>hub</code>, add scope <code>connections:write</code> → <i>Generate</i> → copy the <code>xapp-…</code> token into <b>App token</b> below.</p>
+       <p><b>3.</b> <i>Install App</i> (left menu) → <i>Install to Workspace</i> → <i>Allow</i> → copy the
+         <b>User OAuth Token</b> (<code>xoxp-…</code>, not the Bot token) into <b>User token</b> below.</p>
+       <p><b>4.</b> Switch on <b>Watch Slack</b>. The line above turns green when it's connected.</p>
+     </div>`,
     field("slack.enabled", "Watch Slack", "bool"),
     field("slack.user_token", "User token", "password", { placeholder: "xoxp-…" }),
     field("slack.app_token", "App token", "password", { placeholder: "xapp-…" }),
@@ -562,12 +618,11 @@ function buildForms() {
     field("slack.keywords", "Keywords", "list", { placeholder: "urgent, prod down" }),
     field("slack.muted_channel_ids", "Muted channel IDs", "list", { placeholder: "C0123…" }),
     field("slack.clear_after_minutes", "Count as unread for (min)", "num", { min: 1, max: 600, help: "Or until you reply" }),
-  ].join("") + `<details><summary>Setup (5 minutes)</summary><p class="help">
-    1. Open <a href="https://api.slack.com/apps?new_app=1" target="_blank" rel="noopener">api.slack.com/apps</a> → <i>Create New App → From a manifest</i> → choose your workspace.<br>
-    2. Paste this manifest ${copyBtn(SLACK_MANIFEST)}</p><pre class="code">${esc(SLACK_MANIFEST)}</pre><p class="help">
-    3. <i>Basic Information → App-Level Tokens → Generate</i>, add scope <code>connections:write</code> → paste the <code>xapp-</code> token above.<br>
-    4. <i>Install App → Install to Workspace</i> → paste the <b>User OAuth Token</b> (<code>xoxp-</code>) above.<br>
-    Some company workspaces need an admin to approve the install.</p></details>`);
+  ].join("") + `<details><summary>If the "Create my Slack app" button doesn't fill in the settings</summary><p class="help">
+    Open <a href="https://api.slack.com/apps?new_app=1" target="_blank" rel="noopener">api.slack.com/apps</a> → <i>Create New App → From a manifest</i>
+    → choose your workspace → paste this ${copyBtn(SLACK_MANIFEST)}, then continue with step 2.</p>
+    <pre class="code">${esc(SLACK_MANIFEST)}</pre>
+    <p class="help">Some company workspaces need an admin to approve new apps.</p></details>`);
 
   fillForm("#care-form", [
     field("care.update_mode", "Routine updates", "select", { options: [["gentle", "Gentle - at most every 15 s (recommended)"],
@@ -580,6 +635,18 @@ function buildForms() {
     field("care.away_brightness", "Dimmed brightness (%)", "num", { min: 5, max: 100 }),
     field("care.night_action", "During quiet hours", "select", { options: [["dim", "Dim (quiet brightness)"], ["off", "Turn the screen off"]] }),
     field("care.wake_for_alerts", "Wake up for new mail / messages", "bool", { help: "Lights up for the alert, then goes back to sleep" }),
+  ].join(""));
+
+  fillForm("#anim-form", [
+    field("display.idle_animation.source", "Animation", "select", { options: [["effect", "Frame's built-in animation"], ["gif", "My GIF"], ["off", "No animation"]], rerender: "anim" }),
+    field("display.idle_animation.effect", "Built-in style", "select", { num: true, options: META.effects, rerender: "anim" }),
+    field("display.idle_animation.colors.0", "Color 1", "color", { rerender: "anim" }),
+    field("display.idle_animation.colors.1", "Color 2", "color", { rerender: "anim" }),
+    field("display.idle_animation.colors.2", "Color 3", "color", { rerender: "anim" }),
+    field("display.idle_animation.colors.3", "Color 4", "color", { rerender: "anim" }),
+    field("display.idle_animation.when", "Show", "select", { options: [["mix", "Animation, then clock / weather / PC, repeat"], ["only", "Only the animation"]] }),
+    field("display.idle_animation.anim_minutes", "Animation length (minutes, when mixing)", "num", { min: 1, max: 120 }),
+    field("display.idle_animation.start_after_minutes", "Start after nothing happens for (minutes)", "num", { min: 0, max: 120 }),
   ].join(""));
 
   fillForm("#perf-form", [
@@ -647,6 +714,8 @@ async function poll() {
     renderDashboard();
     renderCalendar();
     renderCare();
+    renderSourceStatus();
+    renderAnimPreview();
     renderLogs();
     const img = new Image();
     img.onload = () => { $("#frame").src = img.src; };
@@ -674,6 +743,19 @@ async function init() {
     if (c) { navigator.clipboard.writeText(c.dataset.copy).then(() => toast("Copied")); }
   });
 
+  $("#gif-file").addEventListener("change", async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const r = await fetch("/api/idle_gif", { method: "POST", body: f, headers: { "Content-Type": "application/octet-stream" } });
+    const d = await r.json().catch(() => ({}));
+    if (d.ok) { toast(`GIF saved (${d.frames} frames)`); $("#anim-preview").src = "/api/idle_gif.gif?t=" + Date.now(); }
+    else toast(d.error || "Upload failed", true);
+    e.target.value = "";
+  });
+  $("#gif-clear").addEventListener("click", async () => {
+    await api("/api/idle_gif/clear", {}); $("#anim-preview").removeAttribute("src"); toast("GIF removed");
+  });
+  $("#anim-play").addEventListener("click", () => { act("show", { screen: "animation" }); toast("Playing on the frame for 15 s"); });
   $("#g-file").addEventListener("change", async (e) => {
     const f = e.target.files[0];
     if (!f) return;
