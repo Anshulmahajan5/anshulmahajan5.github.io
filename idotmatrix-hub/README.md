@@ -91,7 +91,8 @@ All of these are also in the control panel, next to the settings they belong to.
 
 - **Google Calendar:** *Calendar & Alarm* tab, 7 steps (about 10 min). Pixel Hub asks only for read-only access, and the sign-in is stored in `data/` on your computer.
 - **Gmail:** create an [App password](https://myaccount.google.com/apppasswords). This needs 2-Step Verification.
-- **Slack:** create a small private Slack app from the manifest shown in *Connections → Slack*.
+- **Slack, Teams, WhatsApp, Outlook… on Windows (easiest):** *Connections → PC notifications* shows this PC's notification pop-ups on the frame, including web apps in Brave/Chrome/Edge, with no tokens. Windows asks once for notification access. You only get what the app pops up, and Slack's "Show message preview" setting decides whether the text is included. macOS doesn't allow this.
+- **Slack direct connection (Mac, or Slack app closed):** *Connections → Slack → Create my Slack app* opens Slack with everything pre-filled, then paste the two tokens.
 - **Android notifications:** use MacroDroid's *Notification Received → HTTP Request*. *Connections → Phone* shows the exact URL and key to use.
 - **iPhone:** iOS doesn't let apps read other apps' notifications. Mail and Slack still work directly.
 - **Render queue (B-Renderon, Blender Render Queue, command line):** background Blender jobs are detected automatically, showing job name, frame range and number of jobs. For an **exact %** (frames + samples, so stills too), install `extras/blender_pixelhub.py` as an add-on and click **Save Preferences** in every Blender version your queue uses. Jobs launched with `--factory-startup` skip add-ons. They still show, just without a %.

@@ -16,7 +16,7 @@ from . import config as C
 from .display import BleDisplay, PreviewDisplay
 from .procscan import ProcessScanner
 from .screens import Director
-from .sources import gcal, mail, media, pcstats, phone, render_watch, slack, weather
+from .sources import gcal, mail, media, pcnotify, pcstats, phone, render_watch, slack, weather
 from .state import HubState, UILogHandler
 from .sources.render_watch import RenderTracker
 from .system import keep_awake, set_low_priority
@@ -31,6 +31,7 @@ SOURCES = {
     "mail": mail.run,
     "slack": slack.run,
     "phone": phone.run,
+    "pc_notify": pcnotify.run,
 }
 
 
@@ -82,6 +83,9 @@ class Hub:
             s.music = None
         elif name == "render":
             s.render = None
+        elif name == "pc_notify":
+            for k in [k for k in s.counters if k.startswith("pcn:")]:
+                del s.counters[k]
         elif name in ("mail", "slack"):
             for k in [k for k in s.counters if k.startswith(name)]:
                 del s.counters[k]

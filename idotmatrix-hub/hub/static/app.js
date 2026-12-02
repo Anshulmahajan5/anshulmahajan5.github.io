@@ -598,8 +598,27 @@ function buildForms() {
 
   buildPhoneForm();
 
+  fillForm("#pcn-form", [
+    `<p class="help">Shows the notification pop-ups from this PC on the frame: Slack, Teams, WhatsApp, Outlook,
+      Discord and more, including web versions open in Brave/Chrome/Edge. <b>No Slack app or tokens needed.</b></p>
+     <div class="srcstatus" data-src="pc_notify"></div>`,
+    field("pc_notify.enabled", "Use this PC's notifications", "bool"),
+    field("pc_notify.all_apps", "From every app", "bool", { help: "Off = only the apps listed below" }),
+    field("pc_notify.apps", "Apps", "list", { placeholder: "Slack, Teams, WhatsApp, Outlook" }),
+    field("pc_notify.ignore", "Never show (when 'every app' is on)", "list", { placeholder: "Windows Security, OneDrive" }),
+    field("pc_notify.clear_after_minutes", "Count as unread for (min)", "num", { min: 1, max: 600 }),
+  ].join("") + `<details><summary>First time: allow notification access</summary><p class="help">
+    Windows asks once. If the status above says access isn't allowed, open <b>Settings → Privacy &amp; security →
+    Notifications</b>, turn on notification access for apps (and for Python if it's listed), then switch
+    <i>Use this PC's notifications</i> off and on.<br><br>
+    Good to know: you'll only see what the app pops up. Slack doesn't pop up for the conversation you're looking at,
+    and Slack's <i>Preferences → Notifications → Show message preview</i> decides whether the text is included.
+    Make sure Windows "Do not disturb" is off. macOS doesn't allow this, so use the Slack connection below instead.</p></details>`);
+
   fillForm("#slack-form", [
-    `<div class="srcstatus" data-src="slack"></div>
+    `<p class="help">Using <b>PC notifications</b> above? Then you don't need this. Leave it off to avoid seeing each message twice.
+      This direct connection is for Macs, or if you want Slack to work even when the Slack app is closed.</p>
+     <div class="srcstatus" data-src="slack"></div>
      <div class="slack-steps">
        <p><b>1.</b> <a class="btn small primary" target="_blank" rel="noopener" href="${slackCreateUrl()}">Create my Slack app</a>
          &nbsp;choose your workspace → <i>Next</i> → <i>Create</i>.</p>

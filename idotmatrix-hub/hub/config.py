@@ -163,6 +163,13 @@ DEFAULTS: dict = {
         "notify_dms": True, "notify_mentions": True, "notify_here_channel": False,
         "keywords": [], "muted_channel_ids": [], "clear_after_minutes": 30,
     },
+    "pc_notify": {
+        "enabled": True,                 # Windows only - reads this PC's notification pop-ups
+        "all_apps": False,
+        "apps": ["Slack", "Teams", "WhatsApp", "Outlook", "Mail", "Gmail", "Discord", "Telegram"],
+        "ignore": [],
+        "clear_after_minutes": 30,
+    },
     "phone": {"enabled": True, "port": 8765, "key": "", "clear_after_minutes": 30},
     "calendar": {
         "enabled": False,

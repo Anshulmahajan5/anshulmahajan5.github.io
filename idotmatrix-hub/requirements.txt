@@ -12,3 +12,9 @@ nvidia-ml-py>=12.0  # NVIDIA GPU usage without launching nvidia-smi (harmless wi
 winrt-runtime; sys_platform == "win32"
 winrt-Windows.Media.Control; sys_platform == "win32"
 winrt-Windows.Foundation; sys_platform == "win32"
+winrt-Windows.Foundation.Collections; sys_platform == "win32"
+# Windows only: read this PC's notifications (Slack, Teams, WhatsApp... without tokens)
+winrt-Windows.UI.Notifications; sys_platform == "win32"
+winrt-Windows.UI.Notifications.Management; sys_platform == "win32"
+winrt-Windows.ApplicationModel; sys_platform == "win32"
+winrt-Windows.Storage.Streams; sys_platform == "win32"
