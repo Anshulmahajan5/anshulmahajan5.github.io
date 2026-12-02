@@ -1,16 +1,16 @@
 @echo off
 cd /d "%~dp0"
-title Pixel Hub
+title Pixel Hub setup
 set PY=python
 where py >nul 2>nul && set PY=py -3
 if not exist .venv (
   echo First run: setting up Pixel Hub, this takes a minute...
   %PY% -m venv .venv || goto nopython
 )
-call .venv\Scripts\activate.bat
-python -m pip install -q --disable-pip-version-check -r requirements.txt || goto failed
-python -m hub
-pause
+echo Checking Pixel Hub is up to date...
+.venv\Scripts\python.exe -m pip install -q --disable-pip-version-check -r requirements.txt || goto failed
+echo Starting Pixel Hub - look for its window and the icon next to the clock.
+start "" ".venv\Scripts\pythonw.exe" PixelHub.pyw
 exit /b 0
 :nopython
 echo.

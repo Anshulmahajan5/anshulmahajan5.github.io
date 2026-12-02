@@ -1,0 +1,60 @@
+name: Pixel Hub - Windows app
+
+on:
+  push:
+    branches: [claude/led-display-warranty-programming-5gcp80]
+    paths: ["idotmatrix-hub/**", ".github/workflows/pixelhub-windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: idotmatrix-hub
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Selftest (from source)
+        run: |
+          $env:PIXELHUB_DATA = "$env:RUNNER_TEMP\pixelhub-src"
+          python PixelHub.pyw --selftest
+          $code = $LASTEXITCODE
+          Get-Content "$env:RUNNER_TEMP\pixelhub-src\selftest.txt"
+          if ($code -ne 0) { exit 1 }
+
+      - name: Build PixelHub.exe
+        run: |
+          python packaging/make_icon.py
+          pyinstaller packaging/pixelhub.spec --noconfirm --clean
+
+      - name: Selftest (built app)
+        run: |
+          $env:PIXELHUB_DATA = "$env:RUNNER_TEMP\pixelhub-exe"
+          $p = Start-Process -FilePath "dist\PixelHub\PixelHub.exe" -ArgumentList "--selftest" -Wait -PassThru
+          Get-Content "$env:RUNNER_TEMP\pixelhub-exe\selftest.txt"
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: Finish folder
+        run: |
+          Copy-Item packaging\README-app.txt dist\PixelHub\README.txt
+          if (Test-Path dist\PixelHub\data) { Remove-Item -Recurse -Force dist\PixelHub\data }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PixelHub-Windows
+          path: idotmatrix-hub/dist/PixelHub
+          retention-days: 30

@@ -70,6 +70,44 @@ def play_alarm_sound() -> None:
         log.debug("alarm sound failed: %s", exc)
 
 
+AUTOSTART_NAME = "PixelHub"
+
+
+def autostart_command(minimized: bool = True) -> str:
+    """How Windows should start Pixel Hub at sign-in (no console window)."""
+    from pathlib import Path
+
+    flag = " --minimized" if minimized else ""
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}"{flag}'
+    pyw = Path(sys.executable).with_name("pythonw.exe")
+    launcher = Path(__file__).resolve().parent.parent / "PixelHub.pyw"
+    return f'"{pyw if pyw.exists() else sys.executable}" "{launcher}"{flag}'
+
+
+def set_autostart(enable: bool, minimized: bool = True) -> str:
+    """Start Pixel Hub when you sign in to Windows (per-user, no admin needed)."""
+    if sys.platform != "win32":
+        return "only on Windows for now"
+    try:
+        import winreg
+
+        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run",
+                             0, winreg.KEY_SET_VALUE)
+        with key:
+            if enable:
+                winreg.SetValueEx(key, AUTOSTART_NAME, 0, winreg.REG_SZ, autostart_command(minimized))
+            else:
+                try:
+                    winreg.DeleteValue(key, AUTOSTART_NAME)
+                except FileNotFoundError:
+                    pass
+        return "on" if enable else "off"
+    except Exception as exc:  # noqa: BLE001
+        log.warning("could not change start-with-Windows: %s", exc)
+        return f"failed: {exc}"
+
+
 def lan_ip() -> str:
     """This computer's IP on the local network (what the phone should call)."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

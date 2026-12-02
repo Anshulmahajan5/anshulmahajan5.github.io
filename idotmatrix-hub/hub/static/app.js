@@ -300,6 +300,11 @@ function renderCare() {
   $("#su-ram").textContent = su.ram_mb != null ? Math.round(su.ram_mb) + " MB" : "-";
   $("#su-prio").textContent = ST.priority || "-";
 }
+function renderPower() {
+  const b = $("#frame-power");
+  b.textContent = ST.manual_off ? "Turn frame on" : "Turn frame off";
+  b.classList.toggle("primary", !!ST.manual_off);
+}
 function renderStatus() {
   const dev = ST.device || {};
   const dk = { connected: "ok", preview: "ok", searching: "warn", connecting: "warn" }[dev.status] || "bad";
@@ -443,6 +448,22 @@ function buildApps() {
     apps.splice(+b.dataset.delApp, 1); scheduleSave(); buildApps();
   }));
 }
+function buildFxGrid() {
+  const picks = new Set((CFG.display.idle_animation.effects || [CFG.display.idle_animation.effect ?? 1]).map(Number));
+  $("#fx-grid").innerHTML = META.effects.map(([id, label]) => `
+    <label class="fx ${picks.has(id) ? "on" : ""}">
+      <input type="checkbox" data-fx="${id}" ${picks.has(id) ? "checked" : ""}>
+      <img class="px" data-fxsrc="/api/effect/${id}.png" src="/api/effect/${id}.png" alt="">
+      <span>${esc(label)}</span></label>`).join("");
+  $$("[data-fx]").forEach((cb) => cb.addEventListener("change", () => {
+    const ids = $$("[data-fx]").filter((c) => c.checked).map((c) => Number(c.dataset.fx));
+    if (!ids.length) { cb.checked = true; toast("Keep at least one animation ticked", true); return; }
+    CFG.display.idle_animation.effects = ids;
+    cb.closest(".fx").classList.toggle("on", cb.checked);
+    scheduleSave();
+  }));
+}
+let fxStep = 0;
 let animPrevAt = 0;
 function renderAnimPreview(force = false) {
   if (!$("#tab-screens").classList.contains("active") && !force) return;
@@ -455,7 +476,9 @@ function renderAnimPreview(force = false) {
     if (ST && ST.has_idle_gif) { if (!img.src.includes("idle_gif")) img.src = "/api/idle_gif.gif?t=" + Date.now(); }
     else img.removeAttribute("src");
   } else {
-    img.src = `/api/effect/${a.effect ?? 1}.png?t=` + Date.now();
+    const picks = a.effects && a.effects.length ? a.effects : [a.effect ?? 1];
+    img.src = `/api/effect/${picks[fxStep++ % picks.length]}.png?t=` + Date.now();
+    $$("[data-fxsrc]").forEach((im) => (im.src = im.dataset.fxsrc + "?t=" + Date.now()));
   }
 }
 const RERENDER = {
@@ -658,7 +681,10 @@ function buildForms() {
 
   fillForm("#anim-form", [
     field("display.idle_animation.source", "Animation", "select", { options: [["effect", "Frame's built-in animation"], ["gif", "My GIF"], ["off", "No animation"]], rerender: "anim" }),
-    field("display.idle_animation.effect", "Built-in style", "select", { num: true, options: META.effects, rerender: "anim" }),
+  ].join(""));
+  buildFxGrid();
+  fillForm("#anim-form2", [
+    field("display.idle_animation.cycle_minutes", "Switch animation every (minutes)", "num", { min: 1, max: 120 }),
     field("display.idle_animation.colors.0", "Color 1", "color", { rerender: "anim" }),
     field("display.idle_animation.colors.1", "Color 2", "color", { rerender: "anim" }),
     field("display.idle_animation.colors.2", "Color 3", "color", { rerender: "anim" }),
@@ -674,6 +700,8 @@ function buildForms() {
   ].join(""));
 
   fillForm("#system-form", [
+    field("system.autostart", "Start Pixel Hub with Windows", "bool", { help: "Starts in the tray when you sign in" }),
+    field("system.start_minimized", "Start hidden in the tray", "bool", { help: "Only the tray icon; click it to open" }),
     field("system.keep_awake", "Prevent this computer from sleeping", "bool", { help: "Needed for the alarm and live updates" }),
     field("system.open_browser", "Open this control panel on start", "bool"),
     field("system.ui_port", "Control panel port", "num", { min: 1024, max: 65535, help: "Takes effect after restart" }),
@@ -733,6 +761,7 @@ async function poll() {
     renderDashboard();
     renderCalendar();
     renderCare();
+    renderPower();
     renderSourceStatus();
     renderAnimPreview();
     renderLogs();
@@ -762,6 +791,11 @@ async function init() {
     if (c) { navigator.clipboard.writeText(c.dataset.copy).then(() => toast("Copied")); }
   });
 
+  $("#frame-power").addEventListener("click", async () => {
+    await act(ST && ST.manual_off ? "frame_on" : "frame_off");
+    toast(ST && ST.manual_off ? "Frame on" : "Frame off");
+  });
+  if (new URLSearchParams(location.search).get("app")) document.body.classList.add("app");
   $("#gif-file").addEventListener("change", async (e) => {
     const f = e.target.files[0];
     if (!f) return;

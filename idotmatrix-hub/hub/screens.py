@@ -59,7 +59,20 @@ class Director:
         self.idle_secs: float | None = None
         self.idle_checked = 0.0
         self.last_activity = time.time()  # last time something other than idle screens showed
+        self.started = time.time()
         self._gif: tuple[float, bytes] | None = None
+
+    @staticmethod
+    def current_effect(anim: dict, t: float) -> tuple[int, list]:
+        """Which built-in animation to play now: cycles through the picked ones.
+
+        Switching is a tiny command to the frame - no image is ever uploaded.
+        """
+        picks = [int(e) for e in (anim.get("effects") or [anim.get("effect", 1)])] or [1]
+        step = int(t // max(60, 60 * float(anim.get("cycle_minutes", 3))))
+        cols = [hex_to_rgb(c) for c in anim.get("colors") or ["#ff2d75", "#00c8ff"]]
+        k = step % len(cols)
+        return picks[step % len(picks)], cols[k:] + cols[:k]  # rotate colors for variety
 
     def idle_gif(self) -> bytes | None:
         try:
@@ -116,6 +129,12 @@ class Director:
 
         # --- power + brightness -------------------------------------------
         off = (away and care.get("away_action") == "off") or (quiet and care.get("night_action") == "off")
+        manual = getattr(self.state, "manual_off", False)  # "Turn frame off" in the tray menu
+        if manual and name != "alarm":
+            await self.display.power(False)
+            self.state.frame_mode = {"off": True, "manual": True, "away": away, "quiet": quiet, "brightness": 0}
+            self.state.screen = "off (turned off)"
+            return
         if off and urgent and (name == "alarm" or care.get("wake_for_alerts", True)):
             off = False  # light up for the alert, then go dark again
         cap = int(care.get("max_brightness", 70))
@@ -150,8 +169,7 @@ class Director:
 
                 preview = Image.open(BytesIO(gif)).convert("RGB")
             else:
-                cols = [hex_to_rgb(c) for c in anim.get("colors") or ["#ff2d75", "#00c8ff"]]
-                style = int(anim.get("effect", 1))
+                style, cols = self.current_effect(anim, t)
                 await self.display.show_effect(style, cols)
                 preview = R.effect_preview(style, cols, t)
             self.state.screen = name
@@ -172,7 +190,8 @@ class Director:
 
         # --- update budget -----------------------------------------------------
         gap = UPDATE_MODES.get(care.get("update_mode", "gentle"), 15)
-        if urgent or name != self.last_screen or t - self.last_upload >= gap:
+        warming_up = t - self.started < 30  # first data (weather, CPU...) arrives - show it right away
+        if urgent or warming_up or name != self.last_screen or t - self.last_upload >= gap:
             if await self.display.show(img):
                 self.last_upload = t
             self.last_screen = name

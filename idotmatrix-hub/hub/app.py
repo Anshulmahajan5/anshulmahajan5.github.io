@@ -10,6 +10,7 @@ import argparse
 import asyncio
 import json
 import logging
+import sys
 import webbrowser
 
 from . import config as C
@@ -48,6 +49,9 @@ class Hub:
         self.tracker = RenderTracker(self.state)
         self.scanner = ProcessScanner(self.state, lambda: self.cfg)
         self.priority = "normal"
+        self.port = int(self.cfg["system"]["ui_port"])
+        self.on_show_window = None  # set by the desktop app: brings its window to the front
+        self.on_config_saved = None
         self.tasks: dict[str, tuple[asyncio.Task, str]] = {}
         self.awake = "off"
 
@@ -111,6 +115,14 @@ class Hub:
             self.awake = keep_awake(self.cfg["system"]["keep_awake"])
         if self.cfg["system"].get("low_priority") != old["system"].get("low_priority"):
             self.priority = set_low_priority(self.cfg["system"].get("low_priority", True))
+        if (self.cfg["system"].get("autostart"), self.cfg["system"].get("start_minimized")) != \
+                (old["system"].get("autostart"), old["system"].get("start_minimized")):
+            from .system import set_autostart
+
+            set_autostart(bool(self.cfg["system"].get("autostart")),
+                          bool(self.cfg["system"].get("start_minimized", True)))
+        if self.on_config_saved:
+            self.on_config_saved()
         if self.cfg["calendar"] != old["calendar"]:
             self.calendar.check_now()
         self.apply_sources()
@@ -127,7 +139,8 @@ class Hub:
         await start_web(self, port)
         url = f"http://127.0.0.1:{port}"
         log.info("control panel: %s", url)
-        print(f"\n  Pixel Hub is running. Control panel: {url}\n  (keep this window open)\n")
+        if sys.stdout:
+            print(f"\n  Pixel Hub is running. Control panel: {url}\n  (keep this window open)\n")
         if open_browser and self.cfg["system"].get("open_browser", True):
             webbrowser.open(url)
         if self.cfg["system"].get("keep_awake"):

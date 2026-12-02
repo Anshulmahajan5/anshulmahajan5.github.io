@@ -18,3 +18,6 @@ winrt-Windows.UI.Notifications; sys_platform == "win32"
 winrt-Windows.UI.Notifications.Management; sys_platform == "win32"
 winrt-Windows.ApplicationModel; sys_platform == "win32"
 winrt-Windows.Storage.Streams; sys_platform == "win32"
+# Desktop app: its own window + tray icon (Windows / macOS)
+pywebview>=5.0; sys_platform == "win32" or sys_platform == "darwin"
+pystray>=0.19; sys_platform == "win32" or sys_platform == "darwin"

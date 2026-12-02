@@ -12,12 +12,12 @@
 <header>
   <div class="logo"><span class="sq"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>PIXEL HUB</div>
   <nav id="nav">
-    <button data-tab="dashboard" class="active">Dashboard</button>
-    <button data-tab="screens">Screens</button>
-    <button data-tab="calendar">Calendar &amp; Alarm</button>
-    <button data-tab="connections">Connections</button>
-    <button data-tab="settings">Settings</button>
-    <button data-tab="logs">Logs</button>
+    <button data-tab="dashboard" class="active"><img class="px" src="/api/icon/grid.png?c=%233c6eeb" alt="">Dashboard</button>
+    <button data-tab="screens"><img class="px" src="/api/icon/laptop.png?c=%23aa46eb" alt="">Screens</button>
+    <button data-tab="calendar"><img class="px" src="/api/icon/calendar.png?c=%2328d75a" alt="">Calendar &amp; Alarm</button>
+    <button data-tab="connections"><img class="px" src="/api/icon/chat.png?c=%231eaaeb" alt="">Connections</button>
+    <button data-tab="settings"><img class="px" src="/api/icon/chip.png?c=%23f5c81e" alt="">Settings</button>
+    <button data-tab="logs"><img class="px" src="/api/icon/note.png?c=%23a9adc2" alt="">Logs</button>
   </nav>
   <div class="status-pills">
     <span class="pill" title="Frame connection"><span class="dot" id="p-dev"></span><span id="p-dev-t">Frame</span></span>
@@ -26,18 +26,17 @@
 </header>
 
 <main>
-  <div class="reminder">
+  <div class="reminder compact">
     <div class="big">⚡</div>
-    <div>
-      <b>Keep this computer on and awake, with Pixel Hub running.</b>
-      The frame is driven from this computer over Bluetooth, so keep the frame within about 10 m (30 ft) of it.
-      Your phone must be on the <b>same Wi-Fi network</b> as this computer to send notifications, and the computer
-      must be awake at alarm time for the wake-up alarm to go off.
-      <div class="chips">
+    <div class="rtext">
+      <b>Keep this PC on and awake with Pixel Hub running.</b>
+      <span class="rmore">The frame is driven over Bluetooth (keep it within ~10 m), your phone needs the same Wi-Fi,
+        and the PC must be awake at alarm time.</span>
+    </div>
+    <div class="chips">
         <span class="pill"><span class="dot" id="r-awake"></span>Prevent sleep: <span id="r-awake-t">-</span></span>
         <span class="pill"><span class="dot" id="r-dev"></span><span id="r-dev-t">Frame</span></span>
         <span class="pill"><span class="dot" id="r-phone"></span>Phone server: <span id="r-phone-t">-</span></span>
-      </div>
     </div>
   </div>
 
@@ -52,8 +51,7 @@
         <label class="f"><span>Brightness</span><input type="range" min="5" max="100" data-path="device.brightness" data-num></label>
         <div class="controls">
           <button class="btn" data-action="test_alert">Test alert</button>
-          <button class="btn" data-action="screen_on">Screen on</button>
-          <button class="btn" data-action="screen_off">Screen off</button>
+          <button class="btn" id="frame-power">Turn frame off</button>
           <button class="btn" data-action="clear_unread">Clear unread</button>
         </div>
       </div>
@@ -143,7 +141,14 @@
         <b>built-in animations</b> are drawn by the frame itself, so nothing is uploaded and they're the kindest choice for the frame.
         Or use <b>your own GIF</b>: it's uploaded once and then loops on the frame by itself.</p>
       <div class="grid2">
-        <div id="anim-form"></div>
+        <div>
+          <div id="anim-form"></div>
+          <h3 style="margin-top:14px">Built-in animations to cycle through</h3>
+          <p class="help">Tick the ones you like. Pixel Hub switches to the next one every few minutes. The frame plays them
+            by itself (the previews here are approximate).</p>
+          <div class="fx-grid" id="fx-grid"></div>
+          <div id="anim-form2"></div>
+        </div>
         <div style="text-align:center">
           <div class="led" style="width:200px;height:200px;padding:8px"><img id="anim-preview" class="px" style="width:184px;height:184px" alt=""></div>
           <div class="controls">

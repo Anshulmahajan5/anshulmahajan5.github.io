@@ -23,7 +23,7 @@ You choose the order in **Screens → What wins the screen**. Every screen has a
 ## When nothing is going on
 
 After a few quiet minutes the frame can play an **animation**, either on its own or alternating with the clock, weather and PC screens. Set this up in *Screens → When nothing is going on*.
-- **The frame's built-in animations** (sparkles, rainbows) in your colors. The frame draws them itself, so **no images are sent**.
+- **The frame's built-in animations:** tick the ones you like (sparkles, rainbow sweeps…) and Pixel Hub **cycles through them** every few minutes, in your colors. The frame draws them itself, so **no images are ever sent**.
 - **Your own GIF:** any GIF or PNG, resized to 32×32 automatically. It's sent once, and then the frame loops it by itself.
 
 The animated gallery inside the iDotMatrix phone app lives in that app's own online library, which other programs can't read. The frame's built-in effects and your own GIFs work.
@@ -46,7 +46,18 @@ The animated gallery inside the iDotMatrix phone app lives in that app's own onl
 
 > **Warranty-safe.** Pixel Hub uses the same Bluetooth commands as the official iDotMatrix app. Nothing is installed on the frame, and its firmware is never touched. To go back to normal, quit Pixel Hub and open the iDotMatrix app.
 
-## Start it
+## The app (Windows)
+
+Download **PixelHub-Windows** (a folder with `PixelHub.exe`), keep the folder together, and double-click `PixelHub.exe`.
+- You get its own window, plus a **tray icon** next to the clock. Right-click the tray icon for Frame on/off, Test alert, **Start with Windows** and Quit.
+- **Closing the window keeps Pixel Hub running** in the tray, so the frame keeps working.
+- Starting it a second time just brings the window back.
+- Settings are saved in the `data` folder next to `PixelHub.exe`. To keep your current settings, copy your old `data` folder there.
+
+GitHub builds the app automatically and tests it on Windows (`.github/workflows/pixelhub-windows.yml`, recipe in `packaging/`).
+Windows may say "Windows protected your PC" the first time, because the app isn't signed with a paid certificate. Click *More info → Run anyway*.
+
+## Start it from the source code
 
 1. Install **Python 3.10+** from <https://www.python.org/downloads/>. On Windows, tick **"Add python.exe to PATH"**.
 2. Double-click the start file:
@@ -54,7 +65,7 @@ The animated gallery inside the iDotMatrix phone app lives in that app's own onl
    - **Mac:** `start-mac-linux.command`. The first time, right-click it → *Open*.
    - **Linux:** `./start-mac-linux.command`
 
-The first start takes about a minute while it installs. Then the **control panel opens in your browser** at <http://127.0.0.1:8766>. Keep the black window open, because that *is* Pixel Hub.
+The first start takes about a minute while it installs. Then the Pixel Hub window opens, with a tray icon next to the clock. To see every message while troubleshooting, use `start-with-console.bat`.
 
 To try it without the frame, run `python -m hub --preview`.
 

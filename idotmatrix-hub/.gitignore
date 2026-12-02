@@ -3,3 +3,9 @@ data/
 preview/
 __pycache__/
 .venv/
+
+# build output
+dist/
+build/
+packaging/_build_data/
+packaging/pixelhub.ico

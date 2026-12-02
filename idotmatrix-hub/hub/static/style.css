@@ -241,3 +241,33 @@ ul.tips li { margin-bottom: 4px; }
 .srcstatus .srcbad { color: #ffd27a; background: #2a2108; border: 1px solid #5a4a12; border-radius: 8px; padding: 6px 10px; }
 .srcstatus .srcoff { color: var(--dim); }
 .slack-steps p { margin: 6px 0; font-size: 13.5px; color: var(--soft); }
+
+/* ---------- v6: app layout (sidebar) ---------- */
+@media (min-width: 980px) {
+  header { position: fixed; inset: 0 auto 0 0; width: 228px; flex-direction: column; align-items: stretch;
+    gap: 18px; padding: 22px 14px; border-bottom: none; border-right: 1px solid var(--line); background: #070810; }
+  .logo { padding: 0 8px 8px; font-size: 28px; }
+  nav { flex-direction: column; margin: 0; gap: 4px; }
+  nav button { display: flex; align-items: center; gap: 12px; text-align: left; border-radius: 10px; padding: 10px 12px; font-size: 14.5px; }
+  nav button.active { background: #151a2a; border-color: #232a40; box-shadow: inset 3px 0 0 var(--blue); }
+  .status-pills { margin: auto 0 0; flex-direction: column; align-items: stretch; }
+  .status-pills .pill { justify-content: flex-start; }
+  main { margin-left: 228px; max-width: 1320px; padding-top: 22px; }
+}
+nav button img { width: 18px; height: 18px; image-rendering: pixelated; flex: none; }
+@media (max-width: 979px) { nav button img { display: none; } }
+.reminder.compact { align-items: center; padding: 10px 14px; gap: 12px; flex-wrap: wrap; }
+.reminder.compact .big { font-size: 18px; }
+.reminder.compact .rtext { flex: 1 1 360px; font-size: 13.5px; }
+.reminder.compact .rmore { color: #d9c98f; }
+.reminder.compact .chips { margin: 0; }
+.fx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 6px 0 12px; }
+.fx { display: grid; grid-template-columns: 54px 1fr; grid-template-rows: auto auto; gap: 4px 10px; align-items: center;
+  border: 1px solid var(--line); border-radius: 12px; padding: 8px; background: var(--panel2); cursor: pointer; font-size: 12.5px; color: var(--soft); }
+.fx input { grid-column: 1; grid-row: 2; justify-self: center; width: auto; }
+.fx img { grid-column: 1; grid-row: 1; width: 54px; height: 54px; border-radius: 6px; background: #000; }
+.fx span { grid-column: 2; grid-row: 1 / span 2; }
+.fx.on { border-color: var(--green); box-shadow: 0 0 0 1px var(--green) inset; color: var(--text); }
+body.app ::-webkit-scrollbar { width: 10px; height: 10px; }
+body.app ::-webkit-scrollbar-thumb { background: #1d2230; border-radius: 10px; }
+body.app ::-webkit-scrollbar-track { background: transparent; }

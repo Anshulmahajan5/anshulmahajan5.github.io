@@ -4,10 +4,31 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import secrets
+import sys
 from pathlib import Path
 
-DATA_DIR = Path("data")
+def _data_dir() -> Path:
+    """Where settings live: the `data` folder next to Pixel Hub (portable), so it's found
+    no matter how the app was started (double-click, Start with Windows...)."""
+    env = os.environ.get("PIXELHUB_DATA")
+    if env:
+        return Path(env)
+    base = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
+    d = base / "data"
+    try:
+        d.mkdir(exist_ok=True)
+        probe = d / ".write-test"
+        probe.write_text("ok")
+        probe.unlink()
+        return d
+    except OSError:  # e.g. installed somewhere read-only -> per-user folder
+        root = Path(os.environ.get("APPDATA") or Path.home() / ".config")
+        return root / "PixelHub"
+
+
+DATA_DIR = _data_dir()
 CONFIG_PATH = DATA_DIR / "config.json"
 MASK = "••••••••"
 SECRET_KEYS = {"password", "user_token", "app_token"}
@@ -126,7 +147,9 @@ DEFAULTS: dict = {
         # or your own GIF (uploaded once, then the frame loops it by itself).
         "idle_animation": {
             "source": "effect",          # off | effect | gif
-            "effect": 1,                 # see EFFECTS
+            "effect": 1,                 # used when only one is picked (older settings)
+            "effects": [1, 5, 6, 2],     # built-in animations to cycle through (see EFFECTS)
+            "cycle_minutes": 3,          # switch to the next one every N minutes
             "colors": ["#ff2d75", "#00c8ff", "#ffd000", "#28d75a"],
             "when": "mix",               # mix (animation, then clock/PC screens) | only
             "anim_minutes": 5,
@@ -186,6 +209,7 @@ DEFAULTS: dict = {
         "sound": True,
     },
     "system": {"keep_awake": True, "open_browser": True, "ui_port": 8766,
+               "autostart": False, "start_minimized": False,
                "performance": "eco", "low_priority": True},
 }
 

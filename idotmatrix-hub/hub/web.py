@@ -123,6 +123,8 @@ async def start_web(hub, port: int) -> None:
             "meetings": [{"title": m["title"], "start": m["start"], "end": m["end"]} for m in s.meetings[:10]],
             "alarm": {k: v for k, v in s.alarm.items() if k != "meeting"},
             "keep_awake": hub.awake,
+            "manual_off": s.manual_off,
+            "desktop": hub.on_show_window is not None,
             "logs": [line for line in hub.logs.lines if line["t"] > since][-150:],
             "sources": {k: not v[0].done() for k, v in hub.tasks.items()},
             "self_usage": s.self_usage,
@@ -198,6 +200,10 @@ async def start_web(hub, port: int) -> None:
             cfg = json.loads(json.dumps(hub.cfg))
             cfg["phone"]["key"] = secrets.token_urlsafe(12)
             hub.update_config(C.masked(cfg))
+        elif a == "frame_off":
+            hub.state.manual_off = True
+        elif a == "frame_on":
+            hub.state.manual_off = False
         elif a == "clear_unread":
             hub.state.clear()
         else:
@@ -259,6 +265,16 @@ async def start_web(hub, port: int) -> None:
         return web.Response(body=png_bytes(R.effect_preview(style, cols, time.time())),
                             content_type="image/png", headers={"Cache-Control": "no-store"})
 
+    async def window_show(request):
+        """A second launch of the app asks this one to show its window instead."""
+        if hub.on_show_window:
+            hub.on_show_window()
+            return jresp({"ok": True, "window": True})
+        import webbrowser
+
+        webbrowser.open(f"http://127.0.0.1:{hub.port}")
+        return jresp({"ok": True, "window": False})
+
     async def shutdown(request):
         """A newer Pixel Hub asks this one to quit so it can take over."""
         log.info("another Pixel Hub is starting - closing this one")
@@ -316,6 +332,7 @@ async def start_web(hub, port: int) -> None:
     app.router.add_post("/api/action", action)
     app.router.add_post("/api/render", render_update)
     app.router.add_post("/api/shutdown", shutdown)
+    app.router.add_post("/api/window/show", window_show)
     app.router.add_post("/api/idle_gif", idle_gif_upload)
     app.router.add_get("/api/idle_gif.gif", idle_gif_get)
     app.router.add_post("/api/idle_gif/clear", idle_gif_clear)
