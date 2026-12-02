@@ -271,3 +271,7 @@ nav button img { width: 18px; height: 18px; image-rendering: pixelated; flex: no
 body.app ::-webkit-scrollbar { width: 10px; height: 10px; }
 body.app ::-webkit-scrollbar-thumb { background: #1d2230; border-radius: 10px; }
 body.app ::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------- v7: frame sharing ---------- */
+.share-box { margin-top: 14px; padding: 12px; border: 1px dashed #2b3247; border-radius: 12px; text-align: left; }
+.share-box #share-on b { color: var(--green); }

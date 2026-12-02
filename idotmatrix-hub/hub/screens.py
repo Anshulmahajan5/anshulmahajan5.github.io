@@ -115,6 +115,10 @@ class Director:
             await asyncio.sleep(0.3)  # coalesce bursts of changes
 
     async def tick(self, cfg: dict) -> None:
+        if self.display.paused():  # stepped aside for the iDotMatrix app
+            self.state.screen = "paused (iDotMatrix app can connect)"
+            self.state.frame_mode = {"off": False, "paused": True}
+            return
         care = cfg["care"]
         R.STYLE["border"] = max(0.2, min(1.0, float(care.get("border_brightness", 60)) / 100))
         now = datetime.now().astimezone()
@@ -161,7 +165,12 @@ class Director:
         if name.startswith("animation"):
             anim = cfg["display"].get("idle_animation", {})
             gif = self.idle_gif() if anim.get("source") == "gif" else None
-            if gif:
+            if anim.get("source") == "own":
+                # step back: the frame plays its own GIF (set with the iDotMatrix app) - nothing uploaded
+                await self.display.show_own()
+                preview = R.card_text([("FRAME'S", (200, 200, 210)), ("OWN GIF", (40, 215, 90)),
+                                       ("IDOT APP", (120, 120, 140))], (40, 215, 90))
+            elif gif:
                 await self.display.show_gif(gif)
                 from io import BytesIO
 
@@ -305,7 +314,7 @@ class Director:
         src = anim.get("source", "off")
         wait = 60 * float(anim.get("start_after_minutes", 2))
         quiet_for = t - self.last_activity
-        if src != "off" and quiet_for >= wait and (src == "effect" or self.idle_gif()):
+        if src != "off" and quiet_for >= wait and (src in ("effect", "own") or self.idle_gif()):
             if anim.get("when") == "only":
                 return "animation", None
             anim_s = 60 * float(anim.get("anim_minutes", 5))

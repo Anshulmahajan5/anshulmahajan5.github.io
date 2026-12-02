@@ -300,6 +300,16 @@ function renderCare() {
   $("#su-ram").textContent = su.ram_mb != null ? Math.round(su.ram_mb) + " MB" : "-";
   $("#su-prio").textContent = ST.priority || "-";
 }
+function renderShare() {
+  const p = ST.paused_until;
+  $("#share-idle").hidden = !!p;
+  $("#share-on").hidden = !p;
+  if (p) {
+    $("#share-until").textContent = p === "forever"
+      ? "Open the iDotMatrix app on your phone now. Pixel Hub stays off the frame until you resume."
+      : `Open the iDotMatrix app on your phone now. Pixel Hub takes the frame back at ${fmtTime(new Date(p * 1000).toISOString())}.`;
+  }
+}
 function renderPower() {
   const b = $("#frame-power");
   b.textContent = ST.manual_off ? "Turn frame on" : "Turn frame off";
@@ -472,6 +482,12 @@ function renderAnimPreview(force = false) {
   const a = CFG.display.idle_animation || {};
   const img = $("#anim-preview");
   $("#gif-box").style.display = a.source === "gif" ? "" : "none";
+  const fxOn = a.source === "effect";
+  $("#fx-grid").style.display = fxOn ? "" : "none";
+  $("#fx-grid").previousElementSibling.style.display = fxOn ? "" : "none";
+  $("#fx-grid").previousElementSibling.previousElementSibling.style.display = fxOn ? "" : "none";
+  if (a.source === "own" || a.source === "off") { img.src = "/api/own.png?t=" + Date.now(); img.style.opacity = a.source === "off" ? .2 : .55; return; }
+  img.style.opacity = 1;
   if (a.source === "gif") {
     if (ST && ST.has_idle_gif) { if (!img.src.includes("idle_gif")) img.src = "/api/idle_gif.gif?t=" + Date.now(); }
     else img.removeAttribute("src");
@@ -680,7 +696,7 @@ function buildForms() {
   ].join(""));
 
   fillForm("#anim-form", [
-    field("display.idle_animation.source", "Animation", "select", { options: [["effect", "Frame's built-in animation"], ["gif", "My GIF"], ["off", "No animation"]], rerender: "anim" }),
+    field("display.idle_animation.source", "Animation", "select", { options: [["own", "The frame's own GIF (set in the iDotMatrix app)"], ["effect", "Frame's built-in animations"], ["gif", "My GIF file"], ["off", "No animation"]], rerender: "anim" }),
   ].join(""));
   buildFxGrid();
   fillForm("#anim-form2", [
@@ -692,6 +708,12 @@ function buildForms() {
     field("display.idle_animation.when", "Show", "select", { options: [["mix", "Animation, then clock / weather / PC, repeat"], ["only", "Only the animation"]] }),
     field("display.idle_animation.anim_minutes", "Animation length (minutes, when mixing)", "num", { min: 1, max: 120 }),
     field("display.idle_animation.start_after_minutes", "Start after nothing happens for (minutes)", "num", { min: 0, max: 120 }),
+  ].join(""));
+
+  fillForm("#handback-form", [
+    field("system.handback", "When Pixel Hub closes or steps aside, the frame shows", "select", { options: [
+      ["own", "Its own content (GIF from the iDotMatrix app)"], ["animation", "A built-in animation"],
+      ["clock", "Its built-in clock"], ["off", "Nothing (screen off)"], ["none", "Pixel Hub's last screen"]] }),
   ].join(""));
 
   fillForm("#perf-form", [
@@ -762,6 +784,7 @@ async function poll() {
     renderCalendar();
     renderCare();
     renderPower();
+    renderShare();
     renderSourceStatus();
     renderAnimPreview();
     renderLogs();
@@ -791,6 +814,15 @@ async function init() {
     if (c) { navigator.clipboard.writeText(c.dataset.copy).then(() => toast("Copied")); }
   });
 
+  $("#share-go").addEventListener("click", async () => {
+    await act("pause", { minutes: Number($("#share-min").value) });
+    toast("Pixel Hub let go of the frame - open the iDotMatrix app");
+  });
+  $("#share-resume").addEventListener("click", async () => { await act("resume"); toast("Pixel Hub has the frame again"); });
+  $("#handback-test").addEventListener("click", async () => {
+    await act("handback_test");
+    toast("Handing the frame back for 20 s - watch the frame");
+  });
   $("#frame-power").addEventListener("click", async () => {
     await act(ST && ST.manual_off ? "frame_on" : "frame_off");
     toast(ST && ST.manual_off ? "Frame on" : "Frame off");

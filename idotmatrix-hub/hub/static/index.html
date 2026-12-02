@@ -54,6 +54,23 @@
           <button class="btn" id="frame-power">Turn frame off</button>
           <button class="btn" data-action="clear_unread">Clear unread</button>
         </div>
+        <div class="share-box" id="share-box">
+          <div id="share-idle">
+            <div class="help" style="margin:0 0 6px">The frame takes one Bluetooth connection at a time. To use the
+              iDotMatrix app (e.g. to pick a GIF), let Pixel Hub step aside:</div>
+            <div class="controls" style="justify-content:flex-start;margin:0">
+              <select id="share-min" style="width:auto">
+                <option value="15">for 15 min</option><option value="30" selected>for 30 min</option>
+                <option value="60">for 1 hour</option><option value="0">until I resume</option></select>
+              <button class="btn primary" id="share-go">Let iDotMatrix app connect</button>
+            </div>
+          </div>
+          <div id="share-on" hidden>
+            <b>Pixel Hub has let go of the frame.</b>
+            <div class="help" id="share-until" style="margin:4px 0 8px"></div>
+            <button class="btn primary" id="share-resume">Resume Pixel Hub now</button>
+          </div>
+        </div>
       </div>
 
       <div class="card board">
@@ -300,6 +317,15 @@
         <p>Pixel Hub talks to the frame with the same Bluetooth commands as the official iDotMatrix app. Nothing is
           installed on the frame, so its <b>original firmware and warranty are untouched</b>. To go back to normal,
           quit Pixel Hub and open the iDotMatrix app.</p>
+        <h3 style="margin-top:18px">Frame sharing &amp; hand-back</h3>
+        <div id="handback-form"></div>
+        <div class="controls" style="justify-content:flex-start">
+          <button class="btn" id="handback-test">Try it now (20 s)</button>
+        </div>
+        <p class="help">"Its own content" leaves Pixel Hub's drawing mode, so the frame goes back to what the
+          iDotMatrix app last gave it (e.g. a GIF from the app's library). Try it to see what your frame does.
+          If it stays on Pixel Hub's last screen, pick the built-in clock or animation instead.
+          If the PC shuts down or sleeps suddenly, the frame keeps the last screen it had.</p>
         <h3 style="margin-top:18px">Where things are saved</h3>
         <p class="help">Everything (settings, passwords, Google sign-in) is stored in the <code>data/</code> folder next to
           the program, on this computer only.</p>

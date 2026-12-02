@@ -47,6 +47,7 @@ class Display:
         self._last: str | None = None
         self._lock = asyncio.Lock()
         self.powered: bool | None = None
+        self.paused_until: float | None = None  # stepped aside for the iDotMatrix phone app
         # timestamps of image uploads in the last 24 h (shown as "frame updates")
         state.writes = collections.deque(maxlen=200_000)
 
@@ -111,6 +112,56 @@ class Display:
     async def _gif(self, data: bytes) -> bool:
         return True
 
+    # ---- hand the frame back / step aside -------------------------------------
+    def paused(self) -> bool:
+        return self.paused_until is not None and time.time() < self.paused_until
+
+    async def show_own(self) -> bool:
+        """Leave Pixel Hub's drawing mode so the frame shows its own content again
+        (whatever the iDotMatrix app last put on it, e.g. its GIF)."""
+        if self._last == "own":
+            return False
+        async with self._lock:
+            ok = await self._own()
+        self._last = "own" if ok else None
+        return ok
+
+    async def hand_back(self, mode: str, effect: int = 1, colors=None, clock_style: int = 0,
+                        hour24: bool = False) -> None:
+        """What the frame shows when Pixel Hub closes or pauses."""
+        log.info("handing the frame back: %s", mode)
+        if mode == "own":
+            await self.show_own()
+        elif mode == "clock":
+            await self.show_native_clock(clock_style, True, hour24, (255, 255, 255))
+        elif mode == "animation":
+            await self.show_effect(effect, colors or [(255, 45, 117), (0, 200, 255)])
+        elif mode == "off":
+            await self.power(False)
+
+    async def pause(self, seconds: float, **handback) -> None:
+        """Step aside so the iDotMatrix app can connect (the frame takes one connection)."""
+        if handback.get("mode", "none") != "none":
+            try:
+                await asyncio.wait_for(self.hand_back(**handback), timeout=8)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("hand-back before pausing failed: %s", exc)
+        self.paused_until = time.time() + seconds
+        await self._release()
+        self.state.poke()
+
+    def resume(self) -> None:
+        self.paused_until = None
+        self._last = None
+        self.powered = None
+        self.state.poke()
+
+    async def _own(self) -> bool:
+        return True
+
+    async def _release(self) -> None:
+        pass
+
     def _record_write(self) -> None:
         w = self.state.writes
         w.append(time.time())
@@ -129,7 +180,12 @@ class PreviewDisplay(Display):
     """No hardware: frames are only shown in the control panel."""
 
     async def run(self) -> None:
-        self.state.device = {"status": "preview", "address": "", "message": "Preview mode (no frame)"}
+        while True:
+            if self.paused():
+                self.state.device = {"status": "paused", "address": "", "message": "Paused for the iDotMatrix app"}
+            else:
+                self.state.device = {"status": "preview", "address": "", "message": "Preview mode (no frame)"}
+            await asyncio.sleep(1)
 
 
 class BleDisplay(Display):
@@ -161,6 +217,14 @@ class BleDisplay(Display):
 
         self.conn = ConnectionManager()
         while True:
+            if self.paused():
+                if self.connected:
+                    await self._release()
+                until = "until you resume" if self.paused_until == float("inf") else \
+                    "until " + time.strftime("%H:%M", time.localtime(self.paused_until))
+                self._status("paused", f"Disconnected so the iDotMatrix app can connect ({until})")
+                await asyncio.sleep(2)
+                continue
             client = self.conn.client
             if self.connected and client is not None and client.is_connected:
                 await asyncio.sleep(3)
@@ -202,11 +266,27 @@ class BleDisplay(Display):
                 await asyncio.sleep(10)
 
     async def stop(self) -> None:
+        await self._release()
+
+    async def _release(self) -> None:
+        """Let go of the Bluetooth connection (the frame then accepts the phone app)."""
+        self.connected = False
         try:
             if self.conn:
                 await self.conn.disconnect()
+                self.conn.client = None
         except Exception:  # noqa: BLE001
             pass
+
+    async def _own(self) -> bool:
+        if not self.connected:
+            return False
+        from idotmatrix import Image as IdmImage
+
+        if await IdmImage().setMode(0) is False:  # 0 = leave DIY/drawing mode
+            return False
+        self._image_mode = False
+        return True
 
     async def set_brightness(self, percent: int) -> None:
         self._brightness = max(5, min(100, int(percent)))

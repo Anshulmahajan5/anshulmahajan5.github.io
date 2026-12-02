@@ -28,6 +28,14 @@ After a few quiet minutes the frame can play an **animation**, either on its own
 
 The animated gallery inside the iDotMatrix phone app lives in that app's own online library, which other programs can't read. The frame's built-in effects and your own GIFs work.
 
+## Sharing the frame with the iDotMatrix app
+
+The frame's Bluetooth accepts **one connection at a time**. That's built into the frame, so the phone app and Pixel Hub can't both be connected at once. Instead:
+- **Let the iDotMatrix app connect** (dashboard or tray menu, for 15 min, 30 min, 1 h or until you resume): Pixel Hub hands the frame back and disconnects. Use the phone app, then click **Resume** or wait.
+- **When Pixel Hub closes or steps aside**, the frame shows *its own content* by default: Pixel Hub leaves its drawing mode, so the frame goes back to what the iDotMatrix app last gave it, such as a GIF from the app's library. You can choose a built-in clock, built-in animation or screen off instead (Settings → Frame sharing). Use **Try it now (20 s)** to see what your frame does.
+- **Idle option "The frame's own GIF"** (Screens → When nothing is going on): when nothing is happening, Pixel Hub steps back and the frame plays the GIF you set in the iDotMatrix app. It takes over again for alerts.
+- If the PC shuts down or sleeps suddenly, the frame keeps showing the last screen it had.
+
 ## Frame care (longer LED life)
 
 - **Update limit.** Clock, weather, PC, music and render screens update at most every **15 s (Gentle)**, 6 s (Balanced) or 2 s (Live). Alarms and new messages are always instant, and an unchanged image is never re-sent. In testing, one minute of music took 4 updates in Gentle mode instead of 30. The frame may save every image to its memory, so fewer updates is safer.

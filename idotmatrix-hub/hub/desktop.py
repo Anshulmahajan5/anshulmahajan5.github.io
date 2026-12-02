@@ -144,7 +144,7 @@ class Engine:
             return
         from .system import keep_awake
 
-        self.call(self.hub.display.stop(), wait=3)
+        self.call(self.hub.shutdown(), wait=8)  # hand the frame back, then disconnect
         keep_awake(False)
 
 
@@ -270,6 +270,27 @@ def main() -> None:
                 engine.loop.call_soon_threadsafe(hub.state.poke)
             return run
 
+        def refresh_menu_soon():
+            def later():
+                time.sleep(1.5)
+                if icon:
+                    icon.update_menu()
+            threading.Thread(target=later, daemon=True).start()
+
+        def pause_for_phone(*_):
+            engine.call(hub.pause_for_phone())
+            refresh_menu_soon()
+            if icon:
+                try:
+                    icon.notify("Pixel Hub let go of the frame. Open the iDotMatrix app now. "
+                                "Use 'Resume Pixel Hub' in this menu when you're done.", "Pixel Hub")
+                except Exception:  # noqa: BLE001
+                    pass
+
+        def resume(*_):
+            engine.loop.call_soon_threadsafe(hub.display.resume)
+            refresh_menu_soon()
+
         def toggle_autostart(*_):
             new = json.loads(json.dumps(hub.cfg))
             new["system"]["autostart"] = not new["system"].get("autostart")
@@ -293,6 +314,10 @@ def main() -> None:
             pystray.MenuItem("Frame on", act("frame_on"), checked=lambda _: not hub.state.manual_off, radio=True),
             pystray.MenuItem("Frame off", act("frame_off"), checked=lambda _: hub.state.manual_off, radio=True),
             pystray.MenuItem("Send a test alert", act("test_alert")),
+            pystray.MenuItem("Let the iDotMatrix app connect", pause_for_phone,
+                             visible=lambda _: not hub.display.paused()),
+            pystray.MenuItem("Resume Pixel Hub (take the frame back)", resume,
+                             visible=lambda _: hub.display.paused()),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Start with Windows", toggle_autostart,
                              checked=lambda _: bool(hub.cfg["system"].get("autostart")),

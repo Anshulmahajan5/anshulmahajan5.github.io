@@ -146,7 +146,7 @@ DEFAULTS: dict = {
         # When nothing is going on: the frame's own built-in animations (no image uploads)
         # or your own GIF (uploaded once, then the frame loops it by itself).
         "idle_animation": {
-            "source": "effect",          # off | effect | gif
+            "source": "effect",          # off | effect | own (frame's own GIF from the iDotMatrix app) | gif
             "effect": 1,                 # used when only one is picked (older settings)
             "effects": [1, 5, 6, 2],     # built-in animations to cycle through (see EFFECTS)
             "cycle_minutes": 3,          # switch to the next one every N minutes
@@ -210,6 +210,10 @@ DEFAULTS: dict = {
     },
     "system": {"keep_awake": True, "open_browser": True, "ui_port": 8766,
                "autostart": False, "start_minimized": False,
+               # what the frame shows when Pixel Hub closes or steps aside for the iDotMatrix app:
+               # own (its own content / GIF from the iDotMatrix app) | clock | animation | off | none
+               "handback": "own",
+               "pause_minutes": 30,
                "performance": "eco", "low_priority": True},
 }
 

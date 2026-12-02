@@ -124,6 +124,8 @@ async def start_web(hub, port: int) -> None:
             "alarm": {k: v for k, v in s.alarm.items() if k != "meeting"},
             "keep_awake": hub.awake,
             "manual_off": s.manual_off,
+            "paused_until": (None if not hub.display.paused() else
+                             ("forever" if hub.display.paused_until == float("inf") else hub.display.paused_until)),
             "desktop": hub.on_show_window is not None,
             "logs": [line for line in hub.logs.lines if line["t"] > since][-150:],
             "sources": {k: not v[0].done() for k, v in hub.tasks.items()},
@@ -200,6 +202,12 @@ async def start_web(hub, port: int) -> None:
             cfg = json.loads(json.dumps(hub.cfg))
             cfg["phone"]["key"] = secrets.token_urlsafe(12)
             hub.update_config(C.masked(cfg))
+        elif a == "pause":
+            await hub.pause_for_phone(p.get("minutes"))
+        elif a == "resume":
+            hub.display.resume()
+        elif a == "handback_test":
+            await hub.display.pause(20, **hub.handback_args())  # 20 s, then Pixel Hub takes over again
         elif a == "frame_off":
             hub.state.manual_off = True
         elif a == "frame_on":
@@ -256,6 +264,13 @@ async def start_web(hub, port: int) -> None:
         (C.DATA_DIR / "idle.gif").unlink(missing_ok=True)
         return jresp({"ok": True})
 
+    async def own_png(request):
+        from . import render as R
+
+        img = R.card_text([("FRAME'S", (200, 200, 210)), ("OWN GIF", (40, 215, 90)), ("IDOT APP", (120, 120, 140))],
+                          (40, 215, 90))
+        return web.Response(body=png_bytes(img), content_type="image/png")
+
     async def effect_png(request):
         from . import render as R
 
@@ -282,7 +297,7 @@ async def start_web(hub, port: int) -> None:
         async def bye():
             await asyncio.sleep(0.3)
             try:
-                await asyncio.wait_for(hub.display.stop(), timeout=3)
+                await asyncio.wait_for(hub.shutdown(), timeout=8)
             finally:
                 os._exit(0)
 
@@ -337,6 +352,7 @@ async def start_web(hub, port: int) -> None:
     app.router.add_get("/api/idle_gif.gif", idle_gif_get)
     app.router.add_post("/api/idle_gif/clear", idle_gif_clear)
     app.router.add_get("/api/effect/{style}.png", effect_png)
+    app.router.add_get("/api/own.png", own_png)
     app.router.add_post("/api/calendar/client", cal_client)
     app.router.add_post("/api/calendar/connect", cal_connect)
     app.router.add_post("/api/calendar/disconnect", cal_disconnect)

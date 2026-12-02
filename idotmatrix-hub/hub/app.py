@@ -128,6 +128,32 @@ class Hub:
         self.apply_sources()
         self.state.poke()
 
+    # ---- hand the frame back -------------------------------------------------
+    def handback_args(self) -> dict:
+        anim = self.cfg["display"].get("idle_animation", {})
+        picks = anim.get("effects") or [anim.get("effect", 1)]
+        return {
+            "mode": self.cfg["system"].get("handback", "own"),
+            "effect": int(picks[0]),
+            "colors": [C.hex_to_rgb(c) for c in anim.get("colors") or ["#ff2d75", "#00c8ff"]],
+            "clock_style": int(self.cfg["display"]["screen_opts"].get("clock", {}).get("native_style", 0)),
+            "hour24": bool(self.cfg["device"].get("hour24")),
+        }
+
+    async def shutdown(self) -> None:
+        """Pixel Hub is closing: give the frame back (e.g. to its own GIF), then let go of it."""
+        try:
+            await asyncio.wait_for(self.display.hand_back(**self.handback_args()), timeout=6)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not hand the frame back: %s", exc)
+        await self.display.stop()
+
+    async def pause_for_phone(self, minutes: float | None = None) -> None:
+        minutes = self.cfg["system"].get("pause_minutes", 30) if minutes is None else minutes
+        seconds = float("inf") if not minutes else 60 * float(minutes)
+        log.info("stepping aside for the iDotMatrix app (%s)", "until resumed" if not minutes else f"{minutes} min")
+        await self.display.pause(seconds, **self.handback_args())
+
     # ---- main ------------------------------------------------------------
     async def run(self, open_browser: bool) -> None:
         from .web import start_web
@@ -154,7 +180,7 @@ class Hub:
         try:
             await self.director.run()
         finally:
-            await self.display.stop()
+            await self.shutdown()
             keep_awake(False)
 
 
