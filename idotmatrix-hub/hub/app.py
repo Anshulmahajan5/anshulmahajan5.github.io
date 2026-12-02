@@ -120,7 +120,10 @@ class Hub:
     async def run(self, open_browser: bool) -> None:
         from .web import start_web
 
-        port = int(self.cfg["system"]["ui_port"])
+        from .single import claim_port
+
+        port = await claim_port(int(self.cfg["system"]["ui_port"]))
+        self.port = port
         await start_web(self, port)
         url = f"http://127.0.0.1:{port}"
         log.info("control panel: %s", url)

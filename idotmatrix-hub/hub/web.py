@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import secrets
 import sys
 import time
@@ -258,6 +259,20 @@ async def start_web(hub, port: int) -> None:
         return web.Response(body=png_bytes(R.effect_preview(style, cols, time.time())),
                             content_type="image/png", headers={"Cache-Control": "no-store"})
 
+    async def shutdown(request):
+        """A newer Pixel Hub asks this one to quit so it can take over."""
+        log.info("another Pixel Hub is starting - closing this one")
+
+        async def bye():
+            await asyncio.sleep(0.3)
+            try:
+                await asyncio.wait_for(hub.display.stop(), timeout=3)
+            finally:
+                os._exit(0)
+
+        asyncio.create_task(bye())
+        return jresp({"ok": True})
+
     async def render_update(request):
         p = await request.json() if request.content_type == "application/json" else dict(await request.post())
         update_render(hub.state, p, source="api")
@@ -300,6 +315,7 @@ async def start_web(hub, port: int) -> None:
     app.router.add_get("/api/icon/{name}.png", icon_png)
     app.router.add_post("/api/action", action)
     app.router.add_post("/api/render", render_update)
+    app.router.add_post("/api/shutdown", shutdown)
     app.router.add_post("/api/idle_gif", idle_gif_upload)
     app.router.add_get("/api/idle_gif.gif", idle_gif_get)
     app.router.add_post("/api/idle_gif/clear", idle_gif_clear)

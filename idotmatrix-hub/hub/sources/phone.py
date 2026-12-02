@@ -144,7 +144,15 @@ async def run(state: HubState, cfg: dict) -> None:
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     port = int(cfg.get("port", 8765))
-    await web.TCPSite(runner, "0.0.0.0", port).start()
+    try:
+        await web.TCPSite(runner, "0.0.0.0", port).start()
+    except OSError as exc:
+        log.error("phone: port %d is busy (%s)", port, exc)
+        state.status("phone", False, f"Port {port} is used by another program. Pick another port below "
+                                     "(and update it in your phone's automation).")
+        await runner.cleanup()
+        return
+    state.status("phone", True, f"Listening on port {port}.")
     log.info("phone: listening on port %d", port)
     try:
         await asyncio.Event().wait()
