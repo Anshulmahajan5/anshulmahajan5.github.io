@@ -29,17 +29,41 @@ def _decode(value: str | None) -> str:
         return value
 
 
-def _check(acct: dict, known: set[bytes] | None) -> tuple[set[bytes], list[tuple[str, str]]]:
-    """Blocking IMAP check. Returns (unseen_uids, [(sender, subject) for new ones])."""
+def is_gmail(acct: dict) -> bool:
+    return "gmail" in str(acct.get("host", "")).lower() or "googlemail" in str(acct.get("host", "")).lower()
+
+
+def _search(m, *criteria) -> set[bytes]:
+    typ, data = m.uid("search", None, *criteria)
+    if typ != "OK":
+        raise RuntimeError(f"IMAP search failed: {typ}")
+    return set(data[0].split()) if data and data[0] else set()
+
+
+def _check(acct: dict, known: set[bytes] | None):
+    """Blocking IMAP check.
+
+    Returns (counted_uids, [(sender, subject) for new ones], total_unread_in_folder).
+    Gmail puts Primary, Promotions, Social and Updates in one IMAP inbox, so by default
+    only unread mail in the Primary tab is counted (and alerted) - like the Gmail app.
+    """
+    import datetime as _dt
+
     host = acct["host"]
     port = int(acct.get("port", 993))
+    days = int(acct.get("recent_days") or 0)
     with imaplib.IMAP4_SSL(host, port, timeout=30) as m:
         m.login(acct["username"], acct["password"])
         m.select(acct.get("folder", "INBOX"), readonly=True)
-        typ, data = m.uid("search", None, "UNSEEN")
-        if typ != "OK":
-            raise RuntimeError(f"IMAP search failed: {typ}")
-        uids = set(data[0].split()) if data and data[0] else set()
+        total = _search(m, "UNSEEN")
+        if is_gmail(acct) and acct.get("primary_only", True):
+            query = "category:primary is:unread" + (f" newer_than:{days}d" if days else "")
+            uids = _search(m, "X-GM-RAW", f'"{query}"')
+        elif days:
+            since = (_dt.date.today() - _dt.timedelta(days=days)).strftime("%d-%b-%Y")
+            uids = _search(m, "UNSEEN", "SINCE", since)
+        else:
+            uids = total
         fresh: list[tuple[str, str]] = []
         if known is not None:
             new_uids = sorted(uids - known, key=int)[-5:]  # at most 5 alerts per check
@@ -51,7 +75,7 @@ def _check(acct: dict, known: set[bytes] | None) -> tuple[set[bytes], list[tuple
                 name, addr = parseaddr(_decode(parsed.get("From")))
                 sender = name or addr.split("@")[0]
                 fresh.append((sender, _decode(parsed.get("Subject")) or "(no subject)"))
-        return uids, fresh
+        return uids, fresh, len(total)
 
 
 async def run_account(state: HubState, acct: dict, key: str) -> None:
@@ -64,10 +88,14 @@ async def run_account(state: HubState, acct: dict, key: str) -> None:
     known: set[bytes] | None = None  # None on first run: don't alert for old unread mail
     while True:
         try:
-            uids, fresh = await asyncio.to_thread(_check, acct, known)
+            uids, fresh, total = await asyncio.to_thread(_check, acct, known)
             known = uids
             state.set_count(key, label, len(uids), color, icon="mail")
-            state.status(key, True, f"{acct['username']}: connected, {len(uids)} unread")
+            what = "unread in Primary" if is_gmail(acct) and acct.get("primary_only", True) else "unread"
+            if acct.get("recent_days"):
+                what += f" (last {acct['recent_days']} days)"
+            extra = f" - {total} unread in the whole inbox" if total != len(uids) else ""
+            state.status(key, True, f"{acct['username']}: connected, {len(uids)} {what}{extra}")
             for sender, subject in fresh:
                 log.info("%s: new mail from %s: %s", label, sender, subject)
                 state.push_alert(Alert("mail", "mail", None, sender, subject, badge=len(uids)))

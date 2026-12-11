@@ -300,6 +300,16 @@ function renderCare() {
   $("#su-ram").textContent = su.ram_mb != null ? Math.round(su.ram_mb) + " MB" : "-";
   $("#su-prio").textContent = ST.priority || "-";
 }
+function renderPcnLog() {
+  const box = $("#pcn-log");
+  if (!box) return;
+  const rows = ST.pcn_log || [];
+  box.innerHTML = rows.length ? rows.map((r) => `<div class="${r.shown ? "ok" : "no"}">
+      <span>${new Date(r.time * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+      <b>${esc(r.app)}</b><span class="t">${esc(r.title)}</span>
+      <span>${r.shown ? "shown" : esc(r.why)}</span></div>`).join("")
+    : `<span class="help">Nothing new from Windows since Pixel Hub started.</span>`;
+}
 function renderShare() {
   const p = ST.paused_until;
   $("#share-idle").hidden = !!p;
@@ -434,7 +444,12 @@ function buildMailAccounts() {
       <input data-path="mail.accounts.${i}.username" placeholder="you@gmail.com">
       <input type="password" data-path="mail.accounts.${i}.password" placeholder="app password" autocomplete="off">
       <input type="color" data-path="mail.accounts.${i}.color">
-      <button class="btn small danger" data-del-mail="${i}" title="Remove">✕</button></div>`).join("") +
+      <button class="btn small danger" data-del-mail="${i}" title="Remove">✕</button></div>
+      <div class="mailopts">
+        ${/gmail|googlemail/i.test(a.host || "") ? `<label><span class="switch"><input type="checkbox" data-path="mail.accounts.${i}.primary_only" data-default="true"><b></b></span>
+          Count only the <b>Primary</b> tab (ignore Promotions / Social / Updates)</label>` : ""}
+        <label>Only mail from the last <input type="number" min="0" max="365" style="width:70px" data-path="mail.accounts.${i}.recent_days" data-num data-default="0"> days <small>(0 = all)</small></label>
+      </div>`).join("") +
     (accts.length ? "" : `<p class="help">No accounts yet.</p>`);
   bindAll($("#mail-accounts"));
   $$("[data-preset]").forEach((s) => s.addEventListener("change", () => {
@@ -646,7 +661,17 @@ function buildForms() {
     field("pc_notify.apps", "Apps", "list", { placeholder: "Slack, Teams, WhatsApp, Outlook" }),
     field("pc_notify.ignore", "Never show (when 'every app' is on)", "list", { placeholder: "Windows Security, OneDrive" }),
     field("pc_notify.clear_after_minutes", "Count as unread for (min)", "num", { min: 1, max: 600 }),
-  ].join("") + `<details><summary>First time: allow notification access</summary><p class="help">
+  ].join("") + `<h3 style="margin-top:12px">What Windows sent recently</h3>
+    <div id="pcn-log" class="pcn-log"><span class="help">Nothing yet.</span></div>
+    <details><summary>Slack not showing?</summary><p class="help">
+    1. In <b>Slack → Preferences → Notifications</b>, make sure notifications are on, and on Windows choose
+       <i>Deliver notifications via: Windows notification center</i> (not Slack's built-in pop-ups, which Windows can't share).<br>
+    2. In <b>Windows Settings → System → Notifications</b>, make sure <i>Slack</i> is allowed and <i>Show notifications in notification centre</i> is on.
+       Turn off <i>Do not disturb</i> while testing.<br>
+    3. Ask someone to DM you, then look at "What Windows sent recently" above. If Slack appears there, Pixel Hub is
+       receiving it. If nothing appears at all, Windows isn't sharing notifications with Pixel Hub (see next section),
+       and the direct Slack connection below will work instead.</p></details>
+    <details><summary>First time: allow notification access</summary><p class="help">
     Windows asks once. If the status above says access isn't allowed, open <b>Settings → Privacy &amp; security →
     Notifications</b>, turn on notification access for apps (and for Python if it's listed), then switch
     <i>Use this PC's notifications</i> off and on.<br><br>
@@ -707,7 +732,9 @@ function buildForms() {
     field("display.idle_animation.colors.3", "Color 4", "color", { rerender: "anim" }),
     field("display.idle_animation.when", "Show", "select", { options: [["mix", "Animation, then clock / weather / PC, repeat"], ["only", "Only the animation"]] }),
     field("display.idle_animation.anim_minutes", "Animation length (minutes, when mixing)", "num", { min: 1, max: 120 }),
-    field("display.idle_animation.start_after_minutes", "Start after nothing happens for (minutes)", "num", { min: 0, max: 120 }),
+    field("display.idle_animation.trigger", "Play the animation", "select", { options: [
+      ["away", "When I'm away from the PC (no mouse / keyboard)"], ["quiet", "When nothing is happening (even if I'm at the PC)"]] }),
+    field("display.idle_animation.start_after_minutes", "Start after (minutes)", "num", { min: 1, max: 120, help: "While you're at the PC you see the clock / weather / PC screens" }),
   ].join(""));
 
   fillForm("#handback-form", [
@@ -785,6 +812,7 @@ async function poll() {
     renderCare();
     renderPower();
     renderShare();
+    renderPcnLog();
     renderSourceStatus();
     renderAnimPreview();
     renderLogs();

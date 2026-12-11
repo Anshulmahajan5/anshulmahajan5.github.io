@@ -275,3 +275,14 @@ body.app ::-webkit-scrollbar-track { background: transparent; }
 /* ---------- v7: frame sharing ---------- */
 .share-box { margin-top: 14px; padding: 12px; border: 1px dashed #2b3247; border-radius: 12px; text-align: left; }
 .share-box #share-on b { color: var(--green); }
+
+/* ---------- v8 ---------- */
+.mailopts { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; padding: 4px 0 10px; font-size: 13px; color: var(--soft); border-bottom: 1px solid #141825; }
+.mailopts label { display: flex; align-items: center; gap: 8px; }
+.mailopts .switch { justify-self: start; }
+.pcn-log { font-size: 12.5px; border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; max-height: 210px; overflow: auto; }
+.pcn-log > div { display: grid; grid-template-columns: 50px 90px 1fr auto; gap: 8px; padding: 3px 0; border-bottom: 1px solid #141825; }
+.pcn-log > div:last-child { border-bottom: none; }
+.pcn-log .t { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pcn-log .ok span:last-child { color: var(--green); }
+.pcn-log .no span:last-child { color: var(--dim); }

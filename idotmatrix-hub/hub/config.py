@@ -151,6 +151,7 @@ DEFAULTS: dict = {
             "effects": [1, 5, 6, 2],     # built-in animations to cycle through (see EFFECTS)
             "cycle_minutes": 3,          # switch to the next one every N minutes
             "colors": ["#ff2d75", "#00c8ff", "#ffd000", "#28d75a"],
+            "trigger": "away",           # away (no keyboard/mouse) | quiet (no alerts/music/renders)
             "when": "mix",               # mix (animation, then clock/PC screens) | only
             "anim_minutes": 5,
             "start_after_minutes": 2,
@@ -165,7 +166,6 @@ DEFAULTS: dict = {
         "enabled": True,
         "gpu": True,
         "apps": [
-            {"label": "Teams", "match": "teams", "color": "#6264e6"},
             {"label": "Chrome", "match": "chrome", "color": "#fabe1e"},
             {"label": "Spotify", "match": "spotify", "color": "#1ed760"},
         ],
@@ -189,7 +189,7 @@ DEFAULTS: dict = {
     "pc_notify": {
         "enabled": True,                 # Windows only - reads this PC's notification pop-ups
         "all_apps": False,
-        "apps": ["Slack", "Teams", "WhatsApp", "Outlook", "Mail", "Gmail", "Discord", "Telegram"],
+        "apps": ["Slack", "WhatsApp", "Outlook", "Mail", "Gmail", "Discord", "Telegram"],
         "ignore": [],
         "clear_after_minutes": 30,
     },
@@ -243,12 +243,27 @@ def deep_merge(base: dict, override: dict) -> dict:
     return out
 
 
+def _migrate(cfg: dict) -> bool:
+    """One-time updates to saved settings. Returns True if anything changed."""
+    done = cfg.setdefault("_migrations", [])
+    changed = False
+    if "no-teams" not in done:  # the user asked for Teams to be removed everywhere
+        cfg["pc"]["apps"] = [a for a in cfg["pc"].get("apps", [])
+                             if "teams" not in f"{a.get('label', '')} {a.get('match', '')}".lower()]
+        cfg["pc_notify"]["apps"] = [a for a in cfg["pc_notify"].get("apps", []) if "teams" not in a.lower()]
+        done.append("no-teams")
+        changed = True
+    return changed
+
+
 def load() -> dict:
     DATA_DIR.mkdir(exist_ok=True)
     stored = {}
     if CONFIG_PATH.exists():
         stored = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     cfg = deep_merge(DEFAULTS, stored)
+    if _migrate(cfg):
+        save(cfg)
     if not cfg["phone"]["key"]:
         cfg["phone"]["key"] = secrets.token_urlsafe(12)
         save(cfg)

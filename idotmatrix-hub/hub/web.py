@@ -131,6 +131,7 @@ async def start_web(hub, port: int) -> None:
             "sources": {k: not v[0].done() for k, v in hub.tasks.items()},
             "self_usage": s.self_usage,
             "source_status": s.source_status,
+            "pcn_log": [dict(x) for x in list(s.pcn_log)[:12]],
             "has_idle_gif": (C.DATA_DIR / "idle.gif").exists(),
             "priority": hub.priority,
             "frame_mode": s.frame_mode,

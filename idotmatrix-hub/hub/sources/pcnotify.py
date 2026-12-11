@@ -17,6 +17,7 @@ whether the text is included). Counts clear after `clear_after_minutes`.
 from __future__ import annotations
 
 import asyncio
+import collections
 import logging
 import sys
 import time
@@ -112,12 +113,27 @@ async def run(state: HubState, cfg: dict) -> None:
 
     ttl = float(cfg.get("clear_after_minutes", 30)) * 60
     seen: set[int] | None = None  # first read: don't alert for old notifications
-    state.status("pc_notify", True, "Reading this PC's notifications.")
+    state.pcn_log = collections.deque(maxlen=25)  # what Windows reported (shown in Connections)
+    stats = {"seen": 0, "shown": 0, "since": time.time(), "in_center": 0}
+
+    def report():
+        last = state.pcn_log[0] if state.pcn_log else None
+        msg = f"Reading this PC's notifications. {stats['in_center']} in the notification centre now, " \
+              f"{stats['seen']} new since start, {stats['shown']} shown on the frame."
+        if last:
+            msg += f" Last: {last['app']} at {time.strftime('%H:%M', time.localtime(last['time']))}."
+        elif time.time() - stats["since"] > 600:
+            msg += (" Nothing new from Windows yet - if Slack messages arrive but nothing appears here, "
+                    "see 'Slack not showing?' below.")
+        state.status("pc_notify", True, msg)
+
+    report()
     log.info("pc notifications: access allowed, watching")
     errors = 0
     while True:
         try:
             notifs = await listener.get_notifications_async(NotificationKinds.TOAST)
+            stats["in_center"] = len(notifs)
             ids = set()
             fresh = []
             for n in notifs:
@@ -129,8 +145,15 @@ async def run(state: HubState, cfg: dict) -> None:
             for n in fresh:
                 raw_app, texts = _read(n)
                 app = classify(raw_app, texts)
-                if not wanted(app, cfg):
+                stats["seen"] += 1
+                ok = wanted(app, cfg)
+                state.pcn_log.appendleft({"time": time.time(), "app": app, "raw": raw_app,
+                                          "title": (texts[0] if texts else "")[:40],
+                                          "shown": ok, "why": "" if ok else "not in your app list"})
+                if not ok:
+                    log.info("pc notification ignored (not in app list): %s", app)
                     continue
+                stats["shown"] += 1
                 title = texts[0] if texts else app
                 body = " ".join(t for t in texts[1:] if not any(s in t.lower() for s in WEB_APPS))
                 low = app.lower()
@@ -148,8 +171,7 @@ async def run(state: HubState, cfg: dict) -> None:
                 state.notifications.appendleft({"app": app, "label": app_meta(app)[0], "color": app_meta(app)[1],
                                                 "title": title, "text": body, "time": time.time()})
                 log.info("pc notification: %s | %s | %s", app, title, body[:60])
-            if errors:
-                state.status("pc_notify", True, "Reading this PC's notifications.")
+            report()
             errors = 0
         except Exception as exc:  # noqa: BLE001
             errors += 1

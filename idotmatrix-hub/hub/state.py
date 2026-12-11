@@ -64,7 +64,8 @@ class HubState:
         self.writes = collections.deque(maxlen=200_000)
         self.render_tracker = None
         self.source_status: dict[str, dict] = {}  # shown in the control panel
-        self.manual_off = False  # frame switched off from the tray / control panel
+        self.manual_off = False
+        self.pcn_log = collections.deque(maxlen=25)  # notifications Windows reported  # frame switched off from the tray / control panel
         self.changed = asyncio.Event()
 
     def poke(self) -> None:

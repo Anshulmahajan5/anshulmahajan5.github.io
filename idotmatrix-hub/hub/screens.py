@@ -90,12 +90,15 @@ class Director:
         return c
 
     # ---- environment ------------------------------------------------------
+    async def _refresh_idle(self) -> None:
+        """Seconds since your last keyboard/mouse input (None if the OS can't tell)."""
+        if time.time() - self.idle_checked > 10:
+            self.idle_checked = time.time()
+            self.idle_secs = await asyncio.to_thread(user_idle_seconds)
+
     async def _away(self, care: dict) -> bool:
         if care.get("away_action", "none") == "none":
             return False
-        if time.time() - self.idle_checked > 20:
-            self.idle_checked = time.time()
-            self.idle_secs = await asyncio.to_thread(user_idle_seconds)
         return self.idle_secs is not None and self.idle_secs >= 60 * float(care.get("away_minutes", 10))
 
     # ---- main loop --------------------------------------------------------
@@ -124,6 +127,7 @@ class Director:
         now = datetime.now().astimezone()
         t = time.time()
         quiet = in_quiet(cfg["display"]["quiet"], now)
+        await self._refresh_idle()
         away = await self._away(care)
 
         name, img = self.pick(cfg, now, quiet)
@@ -309,11 +313,15 @@ class Director:
         if not avail:
             avail = ["clock"]
 
-        # Nothing going on for a while -> animation (alone, or alternating with the screens above)
+        # Animation: by default only once you've left the PC (no keyboard/mouse for a few
+        # minutes); while you're using it you get the clock / weather / PC screens.
         anim = d.get("idle_animation", {})
         src = anim.get("source", "off")
         wait = 60 * float(anim.get("start_after_minutes", 2))
-        quiet_for = t - self.last_activity
+        if anim.get("trigger", "away") == "away" and self.idle_secs is not None:
+            quiet_for = min(self.idle_secs, t - self.last_activity)  # away AND nothing happening
+        else:  # "nothing happening" mode, or the OS can't report keyboard/mouse activity
+            quiet_for = t - self.last_activity
         if src != "off" and quiet_for >= wait and (src in ("effect", "own") or self.idle_gif()):
             if anim.get("when") == "only":
                 return "animation", None

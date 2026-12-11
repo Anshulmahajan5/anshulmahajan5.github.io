@@ -22,7 +22,7 @@ You choose the order in **Screens → What wins the screen**. Every screen has a
 
 ## When nothing is going on
 
-After a few quiet minutes the frame can play an **animation**, either on its own or alternating with the clock, weather and PC screens. Set this up in *Screens → When nothing is going on*.
+When you **step away from the PC** (no mouse/keyboard for a few minutes) the frame can play an **animation**, and while you're using the PC you get the clock / weather / PC screens. A "when nothing is happening" mode is also available. The animation is, either on its own or alternating with the clock, weather and PC screens. Set this up in *Screens → When nothing is going on*.
 - **The frame's built-in animations:** tick the ones you like (sparkles, rainbow sweeps…) and Pixel Hub **cycles through them** every few minutes, in your colors. The frame draws them itself, so **no images are ever sent**.
 - **Your own GIF:** any GIF or PNG, resized to 32×32 automatically. It's sent once, and then the frame loops it by itself.
 
