@@ -286,3 +286,5 @@ body.app ::-webkit-scrollbar-track { background: transparent; }
 .pcn-log .t { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pcn-log .ok span:last-child { color: var(--green); }
 .pcn-log .no span:last-child { color: var(--dim); }
+
+.build { font-size: 11px; color: var(--dim); padding: 2px 8px; }

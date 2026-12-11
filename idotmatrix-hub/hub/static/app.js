@@ -837,6 +837,7 @@ async function poll() {
 async function init() {
   [META, CFG] = await Promise.all([api("/api/meta"), api("/api/config")]);
   CFG.display.colors = CFG.display.colors || {};
+  $("#build").textContent = "Build " + (META.build || "?");
   buildForms();
   buildGallery();
   buildPriority();

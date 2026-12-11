@@ -18,6 +18,7 @@ from . import config as C
 from .demo import render_demo
 from .display import png_bytes, scan
 from .render import DEFAULT_COLORS
+from .version import BUILD
 from .sources.gcal import CalendarService
 from .sources.render_watch import update_render
 from .system import lan_ip
@@ -56,6 +57,13 @@ async def start_web(hub, port: int) -> None:
     allowed_origins = {f"http://{h}" for h in allowed_hosts}
 
     @web.middleware
+    async def no_stale(request: web.Request, handler):
+        resp = await handler(request)
+        if request.path.startswith("/static/"):
+            resp.headers["Cache-Control"] = "no-cache"  # always check for a newer file
+        return resp
+
+    @web.middleware
     async def guard(request: web.Request, handler):
         # Block DNS-rebinding and cross-site requests from other web pages.
         if request.host not in allowed_hosts:
@@ -66,8 +74,18 @@ async def start_web(hub, port: int) -> None:
         return await handler(request)
 
     # ---- pages -----------------------------------------------------------
+    def _asset_tag(name: str) -> str:
+        """Fingerprint of a static file, so an updated app never shows an old cached page."""
+        import hashlib
+
+        return hashlib.sha1((STATIC / name).read_bytes()).hexdigest()[:10]
+
     async def index(request):
-        return web.FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store"})
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+        for name in ("app.js", "style.css"):
+            html = html.replace(f"/static/{name}", f"/static/{name}?v={_asset_tag(name)}")
+        return web.Response(text=html, content_type="text/html",
+                            headers={"Cache-Control": "no-store, max-age=0"})
 
     async def blender_addon(request):
         return web.FileResponse(EXTRAS / "blender_pixelhub.py", headers={
@@ -86,6 +104,7 @@ async def start_web(hub, port: int) -> None:
             "effects": C.EFFECTS,
             "default_colors": {k: rgb_hex(v) for k, v in DEFAULT_COLORS.items()},
             "lan_ip": lan_ip(),
+            "build": BUILD,
             "platform": sys.platform,
             "preview": hub.preview,
         })
@@ -342,7 +361,7 @@ async def start_web(hub, port: int) -> None:
         hub.calendar.disconnect()
         return jresp({"ok": True})
 
-    app = web.Application(middlewares=[guard], client_max_size=1024 ** 2)
+    app = web.Application(middlewares=[guard, no_stale], client_max_size=1024 ** 2)
     app.router.add_get("/", index)
     app.router.add_static("/static/", STATIC)
     app.router.add_get("/extras/blender_pixelhub.py", blender_addon)
