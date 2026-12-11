@@ -193,6 +193,8 @@ def selftest(ui_handler) -> int:
         check("live state", lambda: json.loads(_http("/api/state", port, timeout=5))["screen"] or "no screen")
         check("frame preview", lambda: _http("/api/frame.png", port, timeout=5)[:4] == b"\x89PNG" or "not a PNG")
         check("screen previews", lambda: _http("/api/screen/mail.png", port, timeout=5)[:4] == b"\x89PNG" or "bad")
+        check("Blender add-on bundled", lambda: b"bl_info" in _http("/extras/blender_pixelhub.py", port, timeout=5)
+              or "missing")
     report = "\n".join(lines) + f"\nRESULT {'OK' if ok else 'FAILED'}\n"
     (C.DATA_DIR / "selftest.txt").write_text(report, encoding="utf-8")
     sys.stdout.write(report)
@@ -352,6 +354,7 @@ def main() -> None:
         return False  # cancel the close
 
     window.events.closing += on_closing
+    webview.settings["ALLOW_DOWNLOADS"] = True  # e.g. the Blender add-on link
     storage = C.DATA_DIR / "webview"
     webview.start(private_mode=False, storage_path=str(storage))
     engine.stop()

@@ -209,6 +209,14 @@ async def start_web(hub, port: int) -> None:
             hub.display.resume()
         elif a == "handback_test":
             await hub.display.pause(20, **hub.handback_args())  # 20 s, then Pixel Hub takes over again
+        elif a == "install_blender_addon":
+            from .blender_addon import install
+
+            return jresp(await asyncio.to_thread(install))
+        elif a == "save_blender_addon":
+            from .blender_addon import save_copy
+
+            return jresp(await asyncio.to_thread(save_copy))
         elif a == "frame_off":
             hub.state.manual_off = True
         elif a == "frame_on":

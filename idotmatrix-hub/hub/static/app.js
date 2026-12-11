@@ -622,10 +622,18 @@ function buildForms() {
     field("render.processes", "Other render apps", "list"),
     field("render.cpu_threshold", "CPU % that counts as rendering", "num", { min: 10, max: 100 }),
   ].join("") + `<details open><summary>Exact % for your render queue (recommended)</summary>
-    <p class="help">1. Download <a href="/extras/blender_pixelhub.py">blender_pixelhub.py</a>.<br>
-      2. In Blender: <i>Edit → Preferences → Add-ons → Install…</i> → pick the file → tick it → <b>Save Preferences</b>.<br>
-      3. Repeat in <b>each Blender version</b> your queue app uses. Queue jobs then report frame + sample progress,
+    <div class="controls" style="justify-content:flex-start;margin:6px 0">
+      <button class="btn primary" id="bl-install">Install into Blender for me</button>
+      <button class="btn" id="bl-save">Save the file to Downloads</button>
+    </div>
+    <p class="help" id="bl-result"></p>
+    <p class="help">1. Click <b>Install into Blender for me</b>. Pixel Hub copies the add-on into every Blender version on this PC
+         (Blender must have been opened once).<br>
+      2. Open Blender → <i>Edit → Preferences → Add-ons</i>, search <b>Pixel Hub</b>, tick it, and click <b>Save Preferences</b>.<br>
+      3. Do step 2 in <b>each Blender version</b> your queue app uses. Queue jobs then report frame + sample progress,
          so even single-frame stills show a real % and ETA.<br>
+      Manual way: <i>Save the file to Downloads</i>, then in Blender <i>Add-ons → Install…</i> (in Blender 4.2+: the ⌄ menu →
+      <i>Install from Disk…</i>) and pick <code>blender_pixelhub.py</code>.<br>
       If your queue app starts jobs with <code>--factory-startup</code>, add-ons are skipped. The job still shows, just without a %.</p></details>
     <details><summary>Any other app or script</summary>
     <pre class="code">curl -X POST http://127.0.0.1:${CFG.system.ui_port}/api/render \\
@@ -850,6 +858,19 @@ async function init() {
   $("#handback-test").addEventListener("click", async () => {
     await act("handback_test");
     toast("Handing the frame back for 20 s - watch the frame");
+  });
+  $("#bl-install").addEventListener("click", async () => {
+    const r = await act("install_blender_addon");
+    if (!r) return;
+    $("#bl-result").innerHTML = r.ok
+      ? `✅ Copied into Blender ${r.versions.map(esc).join(", ")}. Now open Blender → Edit → Preferences → Add-ons, search <b>Pixel Hub</b> and tick it.`
+        + (r.failed.length ? `<br>⚠️ Couldn't copy into: ${esc(r.failed.join(", "))}` : "")
+      : `⚠️ ${esc(r.error)}`;
+  });
+  $("#bl-save").addEventListener("click", async () => {
+    const r = await act("save_blender_addon");
+    if (r && r.ok) $("#bl-result").innerHTML = `✅ Saved to <code>${esc(r.path)}</code> (a folder window should open).`;
+    else if (r) $("#bl-result").textContent = "⚠️ " + (r.error || "Couldn't save the file");
   });
   $("#frame-power").addEventListener("click", async () => {
     await act(ST && ST.manual_off ? "frame_on" : "frame_off");
